@@ -799,7 +799,7 @@ void MemoryViewerWidget::mouseMoveEvent(QMouseEvent* event) {
                 QString vtableTag = "";
                 if (isVTable) {
                     QString vtCol = isDark ? "#5CEBA0" : "#0D7A42";
-                    vtableTag = QString("<span style='color: %1;'>[VTable Pointer -&gt; 0x%2]</span>")
+                    vtableTag = QString("<span style='color: %1;'>[Possible VTable -&gt; 0x%2]</span>")
                                     .arg(vtCol, QString("%1").arg(rawDword, 8, 16, QChar('0')).toUpper());
                 }
 
