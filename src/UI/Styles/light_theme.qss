@@ -22,6 +22,8 @@ QToolTip {
     padding: 2px 4px;
     font-size: 11px;
     margin: 0px;
+    qproperty-margin: 0;
+    qproperty-indent: 0;
 }
 
 /* QTabWidget Pane & Styling */
