@@ -28,7 +28,6 @@ QString RaStorageService::unescapeUserTxt(const QString& in) {
         if (in[i] == '\\' && i + 1 < in.length()) {
             QChar next = in[i + 1];
             if (next == 'r') {
-                out.append('\r');
                 i++;
             } else if (next == 'n') {
                 out.append('\n');
@@ -198,7 +197,7 @@ bool RaStorageService::loadActiveGameData(PlatformHandle processHandle, RaGameDa
                         note.addressHex = obj["Address"].toString();
                         bool ok = false;
                         note.address = note.addressHex.toUInt(&ok, 16);
-                        note.noteText = obj["Note"].toString();
+                        note.noteText = obj["Note"].toString().replace("\r\n", "\n").replace('\r', '\n');
                         note.diskNoteText = note.noteText;
                         note.title = extractTitleFromNote(note.noteText);
                         note.isModified = false;
@@ -231,7 +230,7 @@ bool RaStorageService::loadActiveGameData(PlatformHandle processHandle, RaGameDa
                         auto it = std::find_if(outData.notes.begin(), outData.notes.end(),
                                                [&](const RaCodeNote& n) { return n.address == addr; });
                         if (it != outData.notes.end()) {
-                            it->noteText = obj["Note"].toString();
+                            it->noteText = obj["Note"].toString().replace("\r\n", "\n").replace('\r', '\n');
                             it->diskNoteText = it->noteText;
                             it->title = extractTitleFromNote(it->noteText);
                             it->isModified = false;

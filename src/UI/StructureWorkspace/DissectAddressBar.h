@@ -78,6 +78,8 @@ class DissectAddressBar : public QWidget {
     ~DissectAddressBar() override;
 
     void populateAddressDropdown(const Core::RaGameData& gameData, uint32_t currentBaseAddress, bool autoNavigate = true);
+    void updateNoteStatus(uint32_t address, const QString& title, bool isLocalOnly, bool isModified, bool hasUnsavedChanges,
+                          const QString& fullNoteText);
     void updateToolbarButtonStates(const Core::RaGameData& gameData, uint32_t activeAddr);
     void selectAddressInUI(uint32_t address);
     void setCodeNotePanelButtonChecked(bool checked);

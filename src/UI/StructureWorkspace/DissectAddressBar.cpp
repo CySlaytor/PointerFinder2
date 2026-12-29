@@ -294,6 +294,38 @@ void DissectAddressBar::selectAddressInUI(uint32_t address) {
     m_addressSelectCombo->blockSignals(false);
 }
 
+void DissectAddressBar::updateNoteStatus(uint32_t address, const QString& title, bool isLocalOnly, bool isModified, bool hasUnsavedChanges,
+                                         const QString& fullNoteText) {
+    if (!m_addressSourceModel || address == 0)
+        return;
+
+    const bool isDark = (GlobalSettings::activeTheme.compare("Light", Qt::CaseInsensitive) != 0);
+    for (int row = 0; row < m_addressSourceModel->rowCount(); ++row) {
+        QStandardItem* item = m_addressSourceModel->item(row, 0);
+        if (!item || item->data(Qt::UserRole).toUInt() != address)
+            continue;
+
+        QString tag = isLocalOnly ? "[LOCAL]" : (isModified ? "(Modified)" : "(Server)");
+        QString dirtySuffix = hasUnsavedChanges ? " *" : "";
+        QString itemText =
+            QString("0x%1 - %2 %3%4").arg(QString::number(address, 16).toUpper().rightJustified(8, '0')).arg(title, tag, dirtySuffix);
+        item->setText(itemText);
+        item->setData(fullNoteText, AddressFilterProxyModel::ROLE_FULL_NOTE_TEXT);
+        item->setData(fullNoteText, AddressFilterProxyModel::ROLE_HIERARCHY_TEXT);
+
+        if (hasUnsavedChanges) {
+            item->setForeground(QBrush(isDark ? QColor("#F2BE2C") : QColor("#A57000")));
+        } else if (isLocalOnly) {
+            item->setForeground(QBrush(isDark ? QColor("#58B2FF") : QColor("#1768C9")));
+        } else if (isModified) {
+            item->setForeground(QBrush(isDark ? QColor("#FF9E38") : QColor("#C2600A")));
+        } else {
+            item->setData(QVariant(), Qt::ForegroundRole);
+        }
+        break;
+    }
+}
+
 void DissectAddressBar::updateToolbarButtonStates(const RaGameData& gameData, uint32_t activeAddr) {
     bool canRevert = false;
     bool canDelete = false;

@@ -2140,7 +2140,9 @@ void StructureHierarchyWidget::insertNodeInScope(QTreeWidgetItem* parentScope, i
             continue;
         int32_t existingOffset = existing->data(2, Qt::UserRole).isValid() ? existing->data(2, Qt::UserRole).toInt()
                                                                            : existing->data(1, Qt::UserRole).toInt();
-        if (existingOffset == offset) {
+        bool existingIsArrElem = existing->data(2, Qt::UserRole + 3).isValid() ? existing->data(2, Qt::UserRole + 3).toBool()
+                                                                               : existing->data(1, Qt::UserRole + 3).toBool();
+        if (existingOffset == offset && existingIsArrElem == isArrayElement) {
             updateNodeDescription(existing, description);
             tree->setCurrentItem(existing);
             return;

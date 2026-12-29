@@ -878,6 +878,8 @@ void StructureWorkspaceDialog::selectAddressInUI(uint32_t address, bool navigate
     m_currentBaseAddress = address;
     m_lastSyncedAddress = address;
     m_canonicalNoteText = it->noteText;
+    m_canonicalNoteText.replace("\r\n", "\n").replace('\r', '\n');
+    m_editorDirty = false;
     m_addressBar->selectAddressInUI(address);
 
     // Keep m_isSyncing true throughout the entire note and tree population sequence so the original note is preserved untouched
@@ -961,6 +963,7 @@ bool StructureWorkspaceDialog::saveActiveNoteToUserTxt() {
     }
 
     if (RaStorageService::saveNotesBatchToUserTxt(m_gameData, batch)) {
+        m_editorDirty = false;
         populateAddressDropdown(false);
         updateEditorStatusIndicators();
         updateToolbarButtonStates();
@@ -1033,6 +1036,8 @@ void StructureWorkspaceDialog::onResetClicked() {
     int savedScroll = m_memoryViewer->verticalScrollBar()->value();
 
     m_lastSyncedAddress = 0;
+    m_editorDirty = false;
+    m_hasPendingUndoSnapshot = false;
     m_undoStack.clear();
     m_redoStack.clear();
     m_hierarchyWidget->setUndoRedoState(false, false);
@@ -2204,15 +2209,21 @@ void StructureWorkspaceDialog::onAddVariableClicked() {
     }
 
     if (existingItem && !m_hierarchyWidget->isPointerItem(existingItem) && !m_hierarchyWidget->isInlineArrayItem(existingItem)) {
-        QTreeWidgetItem* meta = m_hierarchyWidget->getTwinItem(existingItem);
+        QTreeWidgetItem* editTarget = m_hierarchyWidget->isTemplateInheritedItem(existingItem)
+                                          ? m_hierarchyWidget->getTemplateSourceItem(existingItem)
+                                          : existingItem;
+        if (!editTarget)
+            editTarget = existingItem;
+
+        QTreeWidgetItem* meta = m_hierarchyWidget->getTwinItem(editTarget);
         QString existingType = meta ? meta->text(StructureHierarchyWidget::META_COL_SIZE).trimmed() : "";
         if (existingType.isEmpty()) {
             existingType = "32-bit";
         }
-        QString existingName = existingItem->text(0).trimmed();
-        QString scopeDisplay = existingItem->parent() ? existingItem->parent()->text(0) : "Root";
-        int32_t existingOff = existingItem->data(2, Qt::UserRole).isValid() ? existingItem->data(2, Qt::UserRole).toInt()
-                                                                             : existingItem->data(1, Qt::UserRole).toInt();
+        QString existingName = editTarget->text(0).trimmed();
+        QString scopeDisplay = editTarget->parent() ? editTarget->parent()->text(0) : "Root";
+        int32_t existingOff = editTarget->data(2, Qt::UserRole).isValid() ? editTarget->data(2, Qt::UserRole).toInt()
+                                                                          : editTarget->data(1, Qt::UserRole).toInt();
 
         AddVariableDialog dialog(existingType, existingName, scopeDisplay, existingOff, true, this);
         if (dialog.exec() != QDialog::Accepted)
@@ -2276,9 +2287,10 @@ void StructureWorkspaceDialog::onAddVariableClicked() {
         return;
 
     int32_t finalOffset = dialog.hasCustomOffset() ? dialog.getOffset() : match.offset;
+    bool isArrElem = match.isArrayScope || (scopeNode && m_hierarchyWidget->isArrayItem(scopeNode));
     pushUndoSnapshot("Add Variable", m_currentBaseAddress, m_canonicalNoteText);
 
-    m_hierarchyWidget->insertNodeInScope(scopeNode, finalOffset, desc.trimmed(), match.isArrayScope);
+    m_hierarchyWidget->insertNodeInScope(scopeNode, finalOffset, desc.trimmed(), isArrElem);
 
     m_hierarchyWidget->applyArrayTemplates(m_headerComment);
     m_hierarchyWidget->recalculateTreeAddresses(m_currentBaseAddress, m_snapshotMemory, rootArr);
@@ -2383,9 +2395,10 @@ void StructureWorkspaceDialog::onAddPointerClicked() {
         return;
 
     int32_t finalOffset = dialog.hasCustomOffset() ? dialog.getOffset() : match.offset;
+    bool isArrElem = match.isArrayScope || (scopeNode && m_hierarchyWidget->isArrayItem(scopeNode));
     pushUndoSnapshot("Add Pointer", m_currentBaseAddress, m_canonicalNoteText);
 
-    m_hierarchyWidget->insertNodeInScope(scopeNode, finalOffset, ptrDesc.trimmed(), match.isArrayScope);
+    m_hierarchyWidget->insertNodeInScope(scopeNode, finalOffset, ptrDesc.trimmed(), isArrElem);
 
     m_hierarchyWidget->applyArrayTemplates(m_headerComment);
     m_hierarchyWidget->recalculateTreeAddresses(m_currentBaseAddress, m_snapshotMemory, rootArr);
@@ -2656,31 +2669,46 @@ void StructureWorkspaceDialog::onRedoRequested() {
 void StructureWorkspaceDialog::updateNoteFromCanonicalText(uint32_t address, const QString& newNoteText) {
     if (address == 0)
         return;
+    QString normNew = newNoteText;
+    normNew.replace("\r\n", "\n").replace('\r', '\n');
+
     auto it = std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(), [&](const RaCodeNote& n) { return n.address == address; });
     if (it != m_gameData.notes.end()) {
-        it->noteText = newNoteText;
-        it->title = RaStorageService::extractTitleFromNote(newNoteText);
-        it->hasUnsavedChanges = (it->noteText != it->diskNoteText) || (it->isLocalOnly && it->diskNoteText.isEmpty());
-        it->isModified = !it->isLocalOnly && (it->hasUnsavedChanges || (!it->diskNoteText.isEmpty() && it->diskNoteText != it->noteText));
+        QString normDisk = it->diskNoteText;
+        normDisk.replace("\r\n", "\n").replace('\r', '\n');
+        it->noteText = normNew;
+        it->title = RaStorageService::extractTitleFromNote(normNew);
+        it->hasUnsavedChanges = (normNew != normDisk) || (it->isLocalOnly && normDisk.isEmpty());
+        it->isModified = !it->isLocalOnly && (it->hasUnsavedChanges || (!normDisk.isEmpty() && normDisk != normNew));
+        if (m_addressBar) {
+            m_addressBar->updateNoteStatus(it->address, it->title, it->isLocalOnly, it->isModified, it->hasUnsavedChanges, it->noteText);
+        }
     }
     if (address == m_currentBaseAddress) {
-        m_canonicalNoteText = newNoteText;
+        m_canonicalNoteText = normNew;
     }
 }
 
 void StructureWorkspaceDialog::flushPendingEditorBuffer() {
-    if (m_lastSyncedAddress == 0 || !m_codeNoteEditor || m_codeNoteEditor->isUnicodeTree())
+    if (!m_editorDirty || m_lastSyncedAddress == 0 || !m_codeNoteEditor || m_codeNoteEditor->isUnicodeTree())
         return;
     QString rawText = m_codeNoteEditor->toPlainText();
+    rawText.replace("\r\n", "\n").replace('\r', '\n');
     if (rawText != m_canonicalNoteText) {
         updateNoteFromCanonicalText(m_lastSyncedAddress, rawText);
     }
+    m_editorDirty = false;
 }
 
 void StructureWorkspaceDialog::onCodeNoteTextEdited() {
     if (m_isSyncing || !m_codeNoteEditor || m_codeNoteEditor->isUnicodeTree() || m_currentBaseAddress == 0)
         return;
     QString text = m_codeNoteEditor->toPlainText();
+    text.replace("\r\n", "\n").replace('\r', '\n');
+    if (text == m_canonicalNoteText) {
+        return;
+    }
+    m_editorDirty = true;
     updateNoteFromCanonicalText(m_currentBaseAddress, text);
     updateEditorStatusIndicators();
 }

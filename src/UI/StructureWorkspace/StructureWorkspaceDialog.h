@@ -160,6 +160,7 @@ class StructureWorkspaceDialog : public QDialog {
 
     uint32_t m_lastSyncedAddress = 0;
     QString m_canonicalNoteText;
+    bool m_editorDirty = false;
 
     bool m_isSyncing = false;
     bool m_isLoadingSettings = false; // Guard to prevent premature settings overwriting during initialization
