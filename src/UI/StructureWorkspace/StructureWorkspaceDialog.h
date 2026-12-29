@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRect>
 #include <QSplitter>
 #include <QStatusBar>
 
@@ -39,6 +40,7 @@ class StructureWorkspaceDialog : public QDialog {
     ~StructureWorkspaceDialog() override;
 
     void refreshMemorySnapshot();
+    bool shouldStartMaximized() const { return m_startMaximized || m_isEffectivelyMaximized || m_wasMaximizedBeforeMinimize; }
 
   public slots:
     void showStatusMessage(const QString& message, int timeout = 0);
@@ -46,6 +48,10 @@ class StructureWorkspaceDialog : public QDialog {
   protected:
     void keyPressEvent(QKeyEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
   private slots:
     void onAddressSelectedInViewer(uint32_t address);
@@ -164,6 +170,14 @@ class StructureWorkspaceDialog : public QDialog {
 
     bool m_isSyncing = false;
     bool m_isLoadingSettings = false; // Guard to prevent premature settings overwriting during initialization
+    bool m_startMaximized = false;
+    bool m_isEffectivelyMaximized = false;
+    bool m_wasMaximizedBeforeMinimize = false;
+    bool m_hasAppliedInitialShow = false;
+    QRect m_lastNormalGeometry;
+    int m_savedPanelHierarchyWidth = 380;
+    int m_savedPanelCodeNoteWidth = 350;
+    bool m_savedCodeNotePanelVisible = true;
     int m_lastCodeNotePanelWidth = 330;
     QString m_headerComment;
 

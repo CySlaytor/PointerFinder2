@@ -341,7 +341,7 @@ void StructureHierarchyWidget::onToggleMetadataClicked() {
 }
 
 void StructureHierarchyWidget::saveColumnSettings() {
-    if (!m_metadataTree)
+    if (m_isLoadingSettings || !m_metadataTree)
         return;
 
     QString iniPath = QDir(QCoreApplication::applicationDirPath()).filePath("settings.ini");
@@ -358,10 +358,14 @@ void StructureHierarchyWidget::saveColumnSettings() {
     // Save human-readable integer splitter sizes rather than binary byte arrays
     if (m_innerSplitter) {
         QList<int> splitterSizes = m_innerSplitter->sizes();
-        int splitLeft = (splitterSizes.size() >= 1) ? splitterSizes[0] : 386;
+        int splitLeft = (splitterSizes.size() >= 1) ? splitterSizes[0] : 0;
         int splitRight = (splitterSizes.size() >= 2 && splitterSizes[1] > 0) ? splitterSizes[1] : m_lastMetadataWidth;
-        settings.setValue("hierarchySplitterLeft", splitLeft);
-        settings.setValue("hierarchySplitterRight", splitRight);
+        if (splitLeft > 0) {
+            settings.setValue("hierarchySplitterLeft", splitLeft);
+        }
+        if (splitRight > 0) {
+            settings.setValue("hierarchySplitterRight", splitRight);
+        }
     }
     settings.endGroup();
 }
@@ -369,6 +373,8 @@ void StructureHierarchyWidget::saveColumnSettings() {
 void StructureHierarchyWidget::loadColumnSettings() {
     if (!m_metadataTree)
         return;
+
+    m_isLoadingSettings = true;
 
     QString iniPath = QDir(QCoreApplication::applicationDirPath()).filePath("settings.ini");
     QSettings settings(iniPath, QSettings::IniFormat);
@@ -409,6 +415,7 @@ void StructureHierarchyWidget::loadColumnSettings() {
     m_isAdjustingColumns = false;
 
     setMetadataVisible(metaVisible);
+    m_isLoadingSettings = false;
 }
 
 void StructureHierarchyWidget::adjustColumnWidths() {
@@ -454,7 +461,8 @@ void StructureHierarchyWidget::setupLayout() {
     m_structureTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_structureTree->setAlternatingRowColors(true);
     m_structureTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_structureTree->setEditTriggers(QAbstractItemView::SelectedClicked | QAbstractItemView::EditKeyPressed);
+    m_structureTree->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    m_structureTree->setExpandsOnDoubleClick(false);
     m_structureTree->setItemDelegate(new NonEditableColumnDelegate(m_structureTree));
     m_structureTree->setUniformRowHeights(true);
 
@@ -553,6 +561,12 @@ void StructureHierarchyWidget::setupLayout() {
         emit treeSelectionChanged();
     });
 
+    connect(m_structureTree->header(), &QHeaderView::sectionResized, this, [this](int, int, int) {
+        if (!m_isAdjustingColumns) {
+            saveColumnSettings();
+        }
+    });
+
     // Enforce individual column minimum widths during manual resize and auto-save adjustments
     connect(m_metadataTree->header(), &QHeaderView::sectionResized, this,
             [this](int logicalIndex, int /*oldSize*/, int newSize) {
@@ -641,7 +655,7 @@ void StructureHierarchyWidget::setupLayout() {
     m_descriptionsBtn->setDefault(false);
 
     m_followPointerBtn = new QPushButton("Follow Pointer", this);
-    m_followPointerBtn->setToolTip("Follow pointer value to destination address (Shortcut: Enter, F, or Double-click)");
+    m_followPointerBtn->setToolTip("Follow pointer value to destination address (Shortcut: Enter or F)");
     m_followPointerBtn->setIcon(getThemeIcon(":/icons/follow_pointer.svg"));
     m_followPointerBtn->setFixedHeight(26);
     m_followPointerBtn->setAutoDefault(false);
@@ -2646,14 +2660,10 @@ QString StructureHierarchyWidget::formatRetroAchievementsTrigger(QTreeWidgetItem
     return sb;
 }
 
-// Double-clicking a tree item: Navigates to target address in Memory Viewer
+// Double-clicking a tree item is reserved for inline renaming (handled by Qt's DoubleClicked edit trigger on column 0).
 void StructureHierarchyWidget::onTreeItemDoubleClicked(QTreeWidgetItem* item, int column) {
+    Q_UNUSED(item);
     Q_UNUSED(column);
-    if (!item)
-        return;
-
-    // Double-clicking follows the pointer / navigates to entry's target in Memory Viewer
-    emit followPointerClicked();
 }
 
 void StructureHierarchyWidget::openSizeDropdown(QTreeWidgetItem* item, const QPoint& globalPos) {

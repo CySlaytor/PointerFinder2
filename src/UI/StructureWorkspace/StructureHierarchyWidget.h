@@ -181,6 +181,7 @@ class StructureHierarchyWidget : public QWidget {
     QAction* m_treeCopyAddressAction = nullptr;
     QAction* m_treeCopyValueAction = nullptr;
 
+    bool m_isLoadingSettings = false;
     bool m_isAdjustingColumns = false;
     bool m_isSyncingSelection = false;
     bool m_isSyncingScroll = false;

@@ -18,21 +18,27 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QCloseEvent>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMoveEvent>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
+#include <QShowEvent>
 #include <QSplitter>
 #include <QSplitterHandle>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWindowStateChangeEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -206,10 +212,10 @@ void LockedCenterHandle::mouseMoveEvent(QMouseEvent* event) {
 StructureWorkspaceDialog::StructureWorkspaceDialog(Emulators::IEmulatorManager* manager, QWidget* parent)
     : QDialog(parent), m_manager(manager) {
     setWindowTitle("Pointer Finder 2.0 - Dissect Structure");
+    setWindowFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint |
+                   Qt::WindowCloseButtonHint);
     resize(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
     setMinimumSize(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
-
-    setWindowFlags(Qt::Window | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
 
     setupLayout();
     updateViewModeComboForEmulator();
@@ -293,7 +299,90 @@ void StructureWorkspaceDialog::keyPressEvent(QKeyEvent* event) {
     QDialog::keyPressEvent(event);
 }
 
-void StructureWorkspaceDialog::resizeEvent(QResizeEvent* event) { QDialog::resizeEvent(event); }
+void StructureWorkspaceDialog::resizeEvent(QResizeEvent* event) {
+    QDialog::resizeEvent(event);
+    if (!m_isLoadingSettings && isVisible() && !isMaximized() && !isMinimized()) {
+        m_lastNormalGeometry = geometry();
+    }
+}
+
+void StructureWorkspaceDialog::moveEvent(QMoveEvent* event) {
+    QDialog::moveEvent(event);
+    if (!m_isLoadingSettings && isVisible() && !isMaximized() && !isMinimized()) {
+        m_lastNormalGeometry = geometry();
+    }
+}
+
+void StructureWorkspaceDialog::showEvent(QShowEvent* event) {
+    QDialog::showEvent(event);
+    if (!m_hasAppliedInitialShow) {
+        m_hasAppliedInitialShow = true;
+        QTimer::singleShot(0, this, [this]() {
+            if (!m_mainSplitter || !m_memoryViewer)
+                return;
+            int reqW = std::max(m_memoryViewer->getContentWidth32Bit(),
+                                m_memoryViewer->getContentWidthForMode(m_memoryViewer->getViewMode()));
+            m_middleContainer->setFixedWidth(reqW);
+            static_cast<LockedCenterSplitter*>(m_mainSplitter)->setFixedCenterWidth(reqW);
+
+            int total = m_mainSplitter->width() - (2 * m_mainSplitter->handleWidth());
+            if (!m_savedCodeNotePanelVisible) {
+                m_codeNoteEditor->setMinimumWidth(0);
+                m_mainSplitter->setSizes({std::max(280, total - reqW), reqW, 0});
+            } else {
+                m_codeNoteEditor->setMinimumWidth(320);
+                int hW = std::max(280, m_savedPanelHierarchyWidth);
+                int cW = std::max(320, m_savedPanelCodeNoteWidth);
+                int rem = std::max(0, total - reqW);
+                if (hW + cW > rem && rem > 0) {
+                    int sum = hW + cW;
+                    hW = std::max(280, (rem * hW) / sum);
+                    cW = std::max(320, rem - hW);
+                    hW = std::max(280, rem - cW);
+                } else if (rem > hW + cW) {
+                    hW = rem - cW;
+                }
+                m_mainSplitter->setSizes({hW, reqW, cW});
+            }
+            if (!isMaximized() && !isMinimized()) {
+                m_lastNormalGeometry = geometry();
+            }
+        });
+    }
+}
+
+void StructureWorkspaceDialog::closeEvent(QCloseEvent* event) {
+    saveWorkspaceSettings();
+    if (m_hierarchyWidget) {
+        m_hierarchyWidget->saveColumnSettings();
+    }
+    QDialog::closeEvent(event);
+}
+
+void StructureWorkspaceDialog::changeEvent(QEvent* event) {
+    if (event->type() == QEvent::WindowStateChange) {
+        auto* wsEvent = static_cast<QWindowStateChangeEvent*>(event);
+        if (isMinimized()) {
+            if (wsEvent->oldState() & Qt::WindowMaximized) {
+                m_wasMaximizedBeforeMinimize = true;
+            }
+        } else if (m_wasMaximizedBeforeMinimize && !isMaximized()) {
+            QTimer::singleShot(0, this, [this]() {
+                if (!isMinimized() && m_wasMaximizedBeforeMinimize) {
+                    m_wasMaximizedBeforeMinimize = false;
+                    showMaximized();
+                }
+            });
+        } else {
+            m_wasMaximizedBeforeMinimize = false;
+            m_isEffectivelyMaximized = isMaximized();
+            if (!isMaximized() && isVisible() && !m_isLoadingSettings) {
+                m_lastNormalGeometry = geometry();
+            }
+        }
+    }
+    QDialog::changeEvent(event);
+}
 
 void StructureWorkspaceDialog::setupLayout() {
     auto* rootLayout = new QVBoxLayout(this);
@@ -1061,7 +1150,7 @@ void StructureWorkspaceDialog::onResetClicked() {
 void StructureWorkspaceDialog::updateToolbarButtonStates() { m_addressBar->updateToolbarButtonStates(m_gameData, m_currentBaseAddress); }
 
 void StructureWorkspaceDialog::applyCenterWidthForActiveViewMode() {
-    if (!m_memoryViewer || !m_middleContainer || !m_mainSplitter)
+    if (m_isLoadingSettings || !m_memoryViewer || !m_middleContainer || !m_mainSplitter)
         return;
     int reqW = std::max(m_memoryViewer->getContentWidth32Bit(), m_memoryViewer->getContentWidthForMode(m_memoryViewer->getViewMode()));
     m_middleContainer->setFixedWidth(reqW);
@@ -2577,6 +2666,9 @@ void StructureWorkspaceDialog::onToggleCodeNotePanelClicked() {
         sizes[0] = std::max(280, totalAvailable - contentW32);
         sizes[1] = contentW32;
         m_mainSplitter->setSizes(sizes);
+        m_savedCodeNotePanelVisible = false;
+        m_savedPanelCodeNoteWidth = 0;
+        m_savedPanelHierarchyWidth = sizes[0];
         m_addressBar->setCodeNotePanelButtonChecked(false);
         showStatusMessage("Code note panel collapsed.");
     } else {
@@ -2590,24 +2682,30 @@ void StructureWorkspaceDialog::onToggleCodeNotePanelClicked() {
         sizes[1] = contentW32;
         sizes[2] = restoreWidth;
         m_mainSplitter->setSizes(sizes);
+        m_savedCodeNotePanelVisible = true;
+        m_savedPanelCodeNoteWidth = restoreWidth;
+        m_savedPanelHierarchyWidth = remainingForPanel0;
         m_addressBar->setCodeNotePanelButtonChecked(true);
         showStatusMessage("Code note panel expanded.");
     }
 }
 
 void StructureWorkspaceDialog::onSplitterMoved(int, int index) {
-    if (index == 2) {
-        QList<int> sizes = m_mainSplitter->sizes();
-        if (sizes.size() > 2) {
-            bool visible = (sizes[2] > 0);
-            if (visible) {
-                m_lastCodeNotePanelWidth = sizes[2];
-                m_codeNoteEditor->setMinimumWidth(320);
-            } else {
-                m_codeNoteEditor->setMinimumWidth(0);
-            }
-            m_addressBar->setCodeNotePanelButtonChecked(visible);
+    QList<int> sizes = m_mainSplitter->sizes();
+    if (sizes.size() >= 3 && !m_isLoadingSettings) {
+        m_savedPanelHierarchyWidth = sizes[0];
+        m_savedPanelCodeNoteWidth = sizes[2];
+        m_savedCodeNotePanelVisible = (sizes[2] > 0);
+    }
+    if (index == 2 && sizes.size() > 2) {
+        bool visible = (sizes[2] > 0);
+        if (visible) {
+            m_lastCodeNotePanelWidth = sizes[2];
+            m_codeNoteEditor->setMinimumWidth(320);
+        } else {
+            m_codeNoteEditor->setMinimumWidth(0);
         }
+        m_addressBar->setCodeNotePanelButtonChecked(visible);
     }
 }
 
@@ -2871,11 +2969,40 @@ void StructureWorkspaceDialog::loadWorkspaceSettings() {
     QSettings settings(iniPath, QSettings::IniFormat);
     settings.beginGroup("DissectStructure");
 
-    int savedWidth = settings.value("windowWidth", DEFAULT_WINDOW_WIDTH).toInt();
-    int savedHeight = settings.value("windowHeight", DEFAULT_WINDOW_HEIGHT).toInt();
+    int savedWidth = std::max(settings.value("windowWidth", DEFAULT_WINDOW_WIDTH).toInt(), DEFAULT_WINDOW_WIDTH);
+    int savedHeight = std::max(settings.value("windowHeight", DEFAULT_WINDOW_HEIGHT).toInt(), DEFAULT_WINDOW_HEIGHT);
     bool isMax = settings.value("isMaximized", false).toBool();
 
-    int contentW32 = m_memoryViewer ? m_memoryViewer->getContentWidth32Bit() : 485;
+    resize(savedWidth, savedHeight);
+    if (settings.contains("windowX") && settings.contains("windowY")) {
+        bool okX = false, okY = false;
+        int savedX = settings.value("windowX").toInt(&okX);
+        int savedY = settings.value("windowY").toInt(&okY);
+        if (okX && okY) {
+            QSize targetSize(savedWidth, savedHeight);
+            QPoint targetPos(savedX, savedY);
+            QRect targetRect(targetPos, targetSize);
+            bool onScreen = false;
+            for (QScreen* screen : QGuiApplication::screens()) {
+                if (screen != nullptr && screen->availableGeometry().intersects(targetRect)) {
+                    onScreen = true;
+                    break;
+                }
+            }
+            if (!onScreen && QGuiApplication::primaryScreen() != nullptr) {
+                QRect avail = QGuiApplication::primaryScreen()->availableGeometry();
+                int maxX = std::max(avail.left(), avail.right() - targetSize.width());
+                int maxY = std::max(avail.top(), avail.bottom() - targetSize.height());
+                targetPos = QPoint(std::clamp(targetPos.x(), avail.left(), maxX), std::clamp(targetPos.y(), avail.top(), maxY));
+            }
+            move(targetPos);
+        }
+    }
+    m_lastNormalGeometry = geometry();
+
+    // Defer showMaximized() to MainWindow::onStructureWorkspaceClicked() so show() does not reset it
+    m_startMaximized = isMax;
+    m_isEffectivelyMaximized = isMax;
 
     m_lastCodeNotePanelWidth = settings.value("lastCodeNotePanelWidth", 350).toInt();
     if (m_lastCodeNotePanelWidth < 320) {
@@ -2883,30 +3010,13 @@ void StructureWorkspaceDialog::loadWorkspaceSettings() {
     }
 
     bool panelVisible = settings.value("codeNotePanelVisible", true).toBool();
+    int hWidth = std::max(280, settings.value("panelHierarchyWidth", 380).toInt());
+    int cWidth = panelVisible ? std::max(320, settings.value("panelCodeNoteWidth", 350).toInt()) : 0;
 
-    int hWidth = settings.value("panelHierarchyWidth", 380).toInt();
-    int cWidth = settings.value("panelCodeNoteWidth", 380).toInt();
-
-    // Enforce healthy minimums
-    hWidth = std::max(280, hWidth);
-    if (panelVisible) {
-        cWidth = std::max(320, cWidth);
-        m_codeNoteEditor->setMinimumWidth(320);
-    } else {
-        cWidth = 0;
-        m_codeNoteEditor->setMinimumWidth(0);
-    }
-
-    // Apply clean window size bounded by default window size
-    savedWidth = std::max(savedWidth, DEFAULT_WINDOW_WIDTH);
-    savedHeight = std::max(savedHeight, DEFAULT_WINDOW_HEIGHT);
-    resize(savedWidth, savedHeight);
-
-    m_mainSplitter->setSizes({hWidth, contentW32, cWidth});
-
-    if (isMax) {
-        showMaximized();
-    }
+    m_savedPanelHierarchyWidth = hWidth;
+    m_savedPanelCodeNoteWidth = cWidth;
+    m_savedCodeNotePanelVisible = panelVisible;
+    m_codeNoteEditor->setMinimumWidth(panelVisible ? 320 : 0);
 
     QString savedModeText = settings.value("viewModeText", "").toString();
     if (!savedModeText.isEmpty() && m_viewModeCombo) {
@@ -2926,6 +3036,13 @@ void StructureWorkspaceDialog::loadWorkspaceSettings() {
     }
     onViewModeChanged();
 
+    int reqW = m_memoryViewer
+                   ? std::max(m_memoryViewer->getContentWidth32Bit(), m_memoryViewer->getContentWidthForMode(m_memoryViewer->getViewMode()))
+                   : 485;
+    m_middleContainer->setFixedWidth(reqW);
+    static_cast<LockedCenterSplitter*>(m_mainSplitter)->setFixedCenterWidth(reqW);
+    m_mainSplitter->setSizes({hWidth, reqW, cWidth});
+
     int floatModeId = settings.value("floatDisplayMode", 0).toInt();
     if (m_floatDisplayCombo && floatModeId >= 0 && floatModeId < m_floatDisplayCombo->count()) {
         m_floatDisplayCombo->blockSignals(true);
@@ -2940,6 +3057,10 @@ void StructureWorkspaceDialog::loadWorkspaceSettings() {
     }
     m_codeNoteEditor->setUnicodeTree(useUnicode);
     m_codeNoteEditor->setIndentDescriptions(settings.value("indentDescriptions", true).toBool());
+
+    if (m_hierarchyWidget) {
+        m_hierarchyWidget->setHexMode(settings.value("hierarchyHexMode", true).toBool());
+    }
 
     m_addressBar->setCodeNotePanelButtonChecked(panelVisible);
 
@@ -2956,20 +3077,27 @@ void StructureWorkspaceDialog::saveWorkspaceSettings() {
     QSettings settings(iniPath, QSettings::IniFormat);
     settings.beginGroup("DissectStructure");
 
-    // Save window geometry as clean integers
-    settings.setValue("isMaximized", isMaximized());
-    if (!isMaximized()) {
-        settings.setValue("windowWidth", std::max(width(), DEFAULT_WINDOW_WIDTH));
-        settings.setValue("windowHeight", std::max(height(), DEFAULT_WINDOW_HEIGHT));
-    }
+    // Save window geometry and state as clean integers
+    const bool saveMax = isMaximized() || (isMinimized() && m_wasMaximizedBeforeMinimize) || m_isEffectivelyMaximized;
+    settings.setValue("isMaximized", saveMax);
+
+    QRect normalRect = m_lastNormalGeometry.isValid() ? m_lastNormalGeometry : geometry();
+    settings.setValue("windowX", normalRect.x());
+    settings.setValue("windowY", normalRect.y());
+    settings.setValue("windowWidth", std::max(normalRect.width(), DEFAULT_WINDOW_WIDTH));
+    settings.setValue("windowHeight", std::max(normalRect.height(), DEFAULT_WINDOW_HEIGHT));
 
     // Save splitter panel sizes as clean integers
     QList<int> sizes = m_mainSplitter->sizes();
-    if (sizes.size() >= 3) {
+    if (sizes.size() >= 3 && (sizes[0] + sizes[1] + sizes[2]) > 0) {
         settings.setValue("panelHierarchyWidth", sizes[0]);
         settings.setValue("panelMemoryViewWidth", sizes[1]);
         settings.setValue("panelCodeNoteWidth", sizes[2]);
         settings.setValue("codeNotePanelVisible", sizes[2] > 0);
+    } else {
+        settings.setValue("panelHierarchyWidth", m_savedPanelHierarchyWidth);
+        settings.setValue("panelCodeNoteWidth", m_savedPanelCodeNoteWidth);
+        settings.setValue("codeNotePanelVisible", m_savedCodeNotePanelVisible);
     }
 
     settings.setValue("lastCodeNotePanelWidth", m_lastCodeNotePanelWidth);
@@ -2980,6 +3108,9 @@ void StructureWorkspaceDialog::saveWorkspaceSettings() {
 
     settings.setValue("useUnicodeTree", m_codeNoteEditor->isUnicodeTree());
     settings.setValue("indentDescriptions", m_codeNoteEditor->isIndentDescriptions());
+    if (m_hierarchyWidget) {
+        settings.setValue("hierarchyHexMode", m_hierarchyWidget->isHexMode());
+    }
 
     settings.endGroup();
 }

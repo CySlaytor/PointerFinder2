@@ -813,6 +813,13 @@ void MainWindow::onSettingsClicked() {
 
 void MainWindow::onStructureWorkspaceClicked() {
     if (m_structureWorkspaceDialog) {
+        if (m_structureWorkspaceDialog->isMinimized()) {
+            if (m_structureWorkspaceDialog->shouldStartMaximized()) {
+                m_structureWorkspaceDialog->showMaximized();
+            } else {
+                m_structureWorkspaceDialog->showNormal();
+            }
+        }
         m_structureWorkspaceDialog->raise();
         m_structureWorkspaceDialog->activateWindow();
         return;
@@ -820,7 +827,11 @@ void MainWindow::onStructureWorkspaceClicked() {
 
     m_structureWorkspaceDialog = new StructureWorkspaceDialog(m_currentManager.get(), this);
     m_structureWorkspaceDialog->setAttribute(Qt::WA_DeleteOnClose);
-    m_structureWorkspaceDialog->show();
+    if (m_structureWorkspaceDialog->shouldStartMaximized()) {
+        m_structureWorkspaceDialog->showMaximized();
+    } else {
+        m_structureWorkspaceDialog->show();
+    }
 }
 
 void MainWindow::onStaticRangeFinderClicked() {
