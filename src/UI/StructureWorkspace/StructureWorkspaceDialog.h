@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace PointerFinder2::UI {
@@ -91,7 +92,10 @@ class StructureWorkspaceDialog : public QDialog {
     void onHierarchyStyleChanged();
     void onTreeDataChanged();
     void onTreeSelectionChanged();
+    void onCodeNoteTextEdited();
     void onSplitterMoved(int pos, int index);
+    void onUndoRequested();
+    void onRedoRequested();
 
   private:
     Emulators::IEmulatorManager* m_manager = nullptr;
@@ -141,10 +145,33 @@ class StructureWorkspaceDialog : public QDialog {
 
     std::vector<uint8_t> m_snapshotMemory;
 
+    struct NoteUndoSnapshot {
+        uint32_t address = 0;
+        QString noteText;
+        QString label;
+    };
+
+    static constexpr size_t MAX_UNDO_HISTORY = 64;
+    std::vector<NoteUndoSnapshot> m_undoStack;
+    std::vector<NoteUndoSnapshot> m_redoStack;
+    QString m_pendingMutationLabel;
+    bool m_hasPendingUndoSnapshot = false;
+    NoteUndoSnapshot m_pendingUndoSnapshot;
+
+    uint32_t m_lastSyncedAddress = 0;
+    QString m_canonicalNoteText;
+
     bool m_isSyncing = false;
     bool m_isLoadingSettings = false; // Guard to prevent premature settings overwriting during initialization
     int m_lastCodeNotePanelWidth = 330;
     QString m_headerComment;
+
+    void pushUndoSnapshot(const QString& label, uint32_t address, const QString& beforeNoteText);
+    void flushPendingEditorBuffer();
+    void updateNoteFromCanonicalText(uint32_t address, const QString& newNoteText);
+    void updateEditorStatusIndicators();
+    void updateHierarchyActionStates();
+    void applyCenterWidthForActiveViewMode();
 
     void setupLayout();
     void updateViewModeComboForEmulator();

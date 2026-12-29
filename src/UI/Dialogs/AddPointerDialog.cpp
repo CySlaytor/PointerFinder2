@@ -4,15 +4,25 @@
 #include <QDir>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMessageBox>
+#include <QRegularExpression>
+#include <QRegularExpressionValidator>
 #include <QSettings>
 #include <QVBoxLayout>
 
+#include <cstdlib>
+
 namespace PointerFinder2::UI {
 
-AddPointerDialog::AddPointerDialog(const QString& defaultName, QWidget* parent) : QDialog(parent) {
-    setWindowTitle("Add as Pointer");
+AddPointerDialog::AddPointerDialog(const QString& defaultName, QWidget* parent)
+    : AddPointerDialog(defaultName, "", 0, false, parent) {}
+
+AddPointerDialog::AddPointerDialog(const QString& defaultName, const QString& scopeDisplay, int32_t defaultOffset, bool isEditing,
+                                   QWidget* parent)
+    : QDialog(parent), m_scopeDisplay(scopeDisplay), m_parsedOffset(defaultOffset), m_isEditing(isEditing) {
+    setWindowTitle(isEditing ? "Edit Pointer" : "Add as Pointer");
     setModal(true);
-    setFixedSize(330, 104);
+    setFixedSize(390, scopeDisplay.isEmpty() ? 104 : 132);
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
     setupLayout(defaultName);
@@ -58,6 +68,27 @@ void AddPointerDialog::setupLayout(const QString& defaultName) {
     mainLayout->setContentsMargins(10, 10, 10, 10);
     mainLayout->setSpacing(8);
 
+    if (!m_scopeDisplay.isEmpty()) {
+        auto* scopeRow = new QHBoxLayout();
+        scopeRow->setSpacing(6);
+        scopeRow->addWidget(new QLabel(QString("<b>Scope:</b> %1").arg(m_scopeDisplay), this));
+        scopeRow->addStretch();
+
+        QString hexOff = "0x" + QString("%1").arg(std::abs(m_parsedOffset), 2, 16, QChar('0')).toUpper();
+        if (m_isEditing) {
+            scopeRow->addWidget(new QLabel(QString("Offset: %1%2").arg(m_parsedOffset < 0 ? "-" : "", hexOff), this));
+        } else {
+            scopeRow->addWidget(new QLabel("Offset:", this));
+            m_offsetEdit = new QLineEdit(hexOff, this);
+            m_offsetEdit->setFont(QFont("Consolas", 9));
+            m_offsetEdit->setFixedWidth(84);
+            m_offsetEdit->setValidator(
+                new QRegularExpressionValidator(QRegularExpression(R"(^[\+\-]?(?:0[xX])?[0-9a-fA-F]*$)"), m_offsetEdit));
+            scopeRow->addWidget(m_offsetEdit);
+        }
+        mainLayout->addLayout(scopeRow);
+    }
+
     auto* fieldLayout = new QVBoxLayout();
     fieldLayout->setSpacing(3);
 
@@ -83,9 +114,32 @@ void AddPointerDialog::setupLayout(const QString& defaultName) {
     buttonLayout->addWidget(m_cancelButton);
     mainLayout->addLayout(buttonLayout);
 
-    connect(m_okButton, &QPushButton::clicked, this, &QDialog::accept);
+    auto tryAccept = [this]() {
+        if (m_offsetEdit) {
+            QString clean = m_offsetEdit->text().trimmed();
+            bool neg = clean.startsWith('-');
+            if (clean.startsWith('-') || clean.startsWith('+'))
+                clean = clean.mid(1);
+            if (clean.startsWith("0x", Qt::CaseInsensitive))
+                clean = clean.mid(2);
+            bool ok = false;
+            uint32_t absVal = clean.toUInt(&ok, 16);
+            if (!ok) {
+                QMessageBox::warning(this, "Invalid Offset", "Invalid offset format. Enter hexadecimal characters (0-9, A-F).");
+                return;
+            }
+            m_parsedOffset = neg ? -static_cast<int32_t>(absVal) : static_cast<int32_t>(absVal);
+            m_hasCustomOffset = true;
+        }
+        accept();
+    };
+
+    connect(m_okButton, &QPushButton::clicked, this, tryAccept);
     connect(m_cancelButton, &QPushButton::clicked, this, &QDialog::reject);
-    connect(m_nameEdit, &QLineEdit::returnPressed, this, &QDialog::accept);
+    connect(m_nameEdit, &QLineEdit::returnPressed, this, tryAccept);
+    if (m_offsetEdit) {
+        connect(m_offsetEdit, &QLineEdit::returnPressed, this, tryAccept);
+    }
 
     m_nameEdit->setFocus();
     m_nameEdit->selectAll();

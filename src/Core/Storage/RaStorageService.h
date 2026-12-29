@@ -5,6 +5,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace PointerFinder2::Core {
@@ -13,10 +14,12 @@ struct RaCodeNote {
     uint32_t address = 0;
     QString addressHex;
     QString noteText;
+    QString diskNoteText;
     QString title;
     QString author;
     bool isModified = false;
     bool isLocalOnly = false;
+    bool hasUnsavedChanges = false;
 };
 
 struct RaGameData {
@@ -36,6 +39,7 @@ class RaStorageService {
     static QString resolveRaDataDirectory(PlatformHandle processHandle);
     static bool loadActiveGameData(PlatformHandle processHandle, RaGameData& outData);
     static bool saveActiveNoteToUserTxt(RaGameData& gameData, uint32_t activeAddr, const QString& currentNote);
+    static bool saveNotesBatchToUserTxt(RaGameData& gameData, const std::vector<std::pair<uint32_t, QString>>& notes);
     static bool revertServerNote(RaGameData& gameData, uint32_t activeAddr);
     static bool deleteLocalNote(RaGameData& gameData, uint32_t activeAddr);
 

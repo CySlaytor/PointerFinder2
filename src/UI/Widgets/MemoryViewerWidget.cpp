@@ -54,15 +54,33 @@ MemoryViewerWidget::MemoryViewerWidget(QWidget* parent) : QAbstractScrollArea(pa
     connect(m_closeBannerBtn, &QPushButton::clicked, this, &MemoryViewerWidget::clearRangeSelection);
 
     m_rangeBannerWidget->hide();
+
+    // UI-only fade timer for snapshot-diff highlights (runs solely while a fade is active; never reads RAM)
+    m_flashTimer = new QTimer(this);
+    m_flashTimer->setInterval(16);
+    connect(m_flashTimer, &QTimer::timeout, this, &MemoryViewerWidget::onFlashTick);
 }
 
 MemoryViewerWidget::~MemoryViewerWidget() = default;
 
 int MemoryViewerWidget::getContentWidth32Bit() const {
+    return getContentWidthForMode(ViewMode::Mode32Bit);
+}
+
+int MemoryViewerWidget::getContentWidthForMode(ViewMode mode) const {
     QFontMetrics fm(m_monoFont);
     int charW = fm.horizontalAdvance('0');
     int addrW = charW * 8 + 10;
-    int hexW = (4 * (charW * 8)) + (3 * (charW * 2)); // Exactly 4 dwords of 8 hex digits for 32-bit mode
+    int hexW = 0;
+    if (mode == ViewMode::ModeFloat || mode == ViewMode::ModeFloatBE) {
+        hexW = (4 * (charW * 9)) + (3 * (charW * 2)); // 4 float columns of 9 chars
+    } else if (mode == ViewMode::Mode8Bit) {
+        hexW = (16 * (charW * 2)) + (15 * charW);
+    } else if (mode == ViewMode::Mode16Bit) {
+        hexW = (8 * (charW * 4)) + (7 * charW);
+    } else {
+        hexW = (4 * (charW * 8)) + (3 * (charW * 2)); // Exactly 4 dwords of 8 hex digits for 32-bit mode
+    }
     int asciiX = 10 + addrW + 10 + hexW + 15;
     // Exact pixel boundary: end of ASCII text + scrollbar width + outer frame border
     return asciiX + (16 * charW) + 12;
@@ -100,13 +118,76 @@ void MemoryViewerWidget::updateMetrics() {
     m_asciiColX = m_hexColX + hexBlockWidth + 15;
 }
 
-void MemoryViewerWidget::setMemoryData(std::vector<uint8_t> memData, uint32_t memoryBaseAddress, bool isBigEndian) {
+bool MemoryViewerWidget::hasSameRegionLayout(const std::vector<MemoryRegionDescriptor>& newRegions, size_t newSize) const {
+    if (m_memoryData.size() != newSize || m_regions.size() != newRegions.size() || m_regions.empty())
+        return false;
+    for (size_t i = 0; i < m_regions.size(); ++i) {
+        if (m_regions[i].startAddress != newRegions[i].startAddress || m_regions[i].size != newRegions[i].size) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void MemoryViewerWidget::computeSnapshotByteDiff(const std::vector<uint8_t>& oldData) {
+    m_byteFlashTimers.assign(m_memoryData.size(), 0.0f);
+    m_anyFlashActive = false;
+
+    if (oldData.size() != m_memoryData.size() || m_memoryData.empty())
+        return;
+
+    for (size_t i = 0; i < m_memoryData.size(); ++i) {
+        if (m_memoryData[i] != oldData[i]) {
+            m_byteFlashTimers[i] = CHANGE_FLASH_DURATION;
+            m_anyFlashActive = true;
+        }
+    }
+
+    if (m_anyFlashActive && m_flashTimer && !m_flashTimer->isActive()) {
+        m_flashTimer->start();
+    }
+}
+
+void MemoryViewerWidget::onFlashTick() {
+    if (!m_anyFlashActive) {
+        if (m_flashTimer)
+            m_flashTimer->stop();
+        return;
+    }
+
+    constexpr float dt = 0.016f;
+    bool stillActive = false;
+    for (float& timer : m_byteFlashTimers) {
+        if (timer > 0.0f) {
+            timer = std::max(0.0f, timer - dt);
+            if (timer > 0.0f) {
+                stillActive = true;
+            }
+        }
+    }
+    m_anyFlashActive = stillActive;
+    if (!m_anyFlashActive && m_flashTimer) {
+        m_flashTimer->stop();
+    }
+    viewport()->update();
+}
+
+void MemoryViewerWidget::setMemoryData(std::vector<uint8_t> memData, uint32_t memoryBaseAddress, bool isBigEndian,
+                                       bool preserveViewState) {
     std::vector<MemoryRegionDescriptor> singleDesc = {{memoryBaseAddress, memData.size()}};
-    setMemoryRegions(std::move(memData), singleDesc, isBigEndian);
+    setMemoryRegions(std::move(memData), singleDesc, isBigEndian, preserveViewState);
 }
 
 void MemoryViewerWidget::setMemoryRegions(std::vector<uint8_t> memData, const std::vector<MemoryRegionDescriptor>& regions,
-                                          bool isBigEndian) {
+                                          bool isBigEndian, bool preserveViewState) {
+    const bool keepState = preserveViewState && hasSameRegionLayout(regions, memData.size());
+    const int savedScroll = keepState ? verticalScrollBar()->value() : 0;
+
+    std::vector<uint8_t> oldData;
+    if (keepState) {
+        oldData = std::move(m_memoryData);
+    }
+
     m_memoryData = std::move(memData);
     m_isBigEndian = isBigEndian;
     m_regions.clear();
@@ -145,22 +226,38 @@ void MemoryViewerWidget::setMemoryRegions(std::vector<uint8_t> memData, const st
         m_selectedAddress = m_memoryBaseAddress;
     }
 
-    clearRangeSelection();
-    m_navHistory.clear();
-    m_navHistory.push_back({m_selectedAddress, 0, true});
-    m_navHistoryIndex = 0;
-    emit navigationHistoryChanged(false, false, 1, 1);
-
     updateMetrics();
     updateScrollBars();
+
+    if (keepState) {
+        computeSnapshotByteDiff(oldData);
+        verticalScrollBar()->setValue(std::min(savedScroll, verticalScrollBar()->maximum()));
+        updateRangeBanner();
+    } else {
+        m_byteFlashTimers.assign(m_memoryData.size(), 0.0f);
+        m_anyFlashActive = false;
+        if (m_flashTimer)
+            m_flashTimer->stop();
+        clearRangeSelection();
+        m_navHistory.clear();
+        m_navHistory.push_back({m_selectedAddress, 0, true});
+        m_navHistoryIndex = 0;
+        emit navigationHistoryChanged(false, false, 1, 1);
+    }
+
     viewport()->update();
 }
 
 void MemoryViewerWidget::clearMemory() {
     m_memoryData.clear();
+    m_byteFlashTimers.clear();
+    m_anyFlashActive = false;
+    if (m_flashTimer)
+        m_flashTimer->stop();
     m_regions.clear();
     m_highlights.clear();
     m_definedArrays.clear();
+    m_vtableSlotAddrs.clear();
     m_hasSelection = false;
     clearRangeSelection();
     m_navHistory.clear();
@@ -205,6 +302,30 @@ void MemoryViewerWidget::setDefinedArrays(const std::vector<DefinedArrayInfo>& a
 void MemoryViewerWidget::clearDefinedArrays() {
     m_definedArrays.clear();
     viewport()->update();
+}
+
+void MemoryViewerWidget::setVTableSlotAddresses(std::vector<uint32_t> slotAddresses) {
+    std::sort(slotAddresses.begin(), slotAddresses.end());
+    slotAddresses.erase(std::unique(slotAddresses.begin(), slotAddresses.end()), slotAddresses.end());
+    m_vtableSlotAddrs = std::move(slotAddresses);
+    viewport()->update();
+}
+
+void MemoryViewerWidget::setPointerTargetValidator(std::function<bool(uint32_t)> validator) {
+    m_pointerTargetValidator = std::move(validator);
+}
+
+bool MemoryViewerWidget::isVTableSlotCandidate(uint32_t address, uint32_t rawDword, bool hasVarHighlight) const {
+    if (hasVarHighlight || m_vtableSlotAddrs.empty() || !m_pointerTargetValidator)
+        return false;
+    if (!std::binary_search(m_vtableSlotAddrs.begin(), m_vtableSlotAddrs.end(), address))
+        return false;
+    return m_pointerTargetValidator(rawDword);
+}
+
+bool MemoryViewerWidget::isAddressProjected(uint32_t address) const {
+    auto it = m_highlights.find(address);
+    return it != m_highlights.end() && it->second.isProjected;
 }
 
 bool MemoryViewerWidget::isAddressDocumented(uint32_t address) const { return m_highlights.find(address) != m_highlights.end(); }
@@ -262,7 +383,8 @@ void MemoryViewerWidget::clearRangeSelection() {
 }
 
 void MemoryViewerWidget::updateRangeBanner() {
-    if (!m_hasRangeSelection || m_rangeSpan <= 4) {
+    uint32_t cellBytes = (m_viewMode == ViewMode::Mode8Bit) ? 1U : ((m_viewMode == ViewMode::Mode16Bit) ? 2U : 4U);
+    if (!m_hasRangeSelection || m_rangeSpan <= cellBytes) {
         if (m_rangeBannerWidget)
             m_rangeBannerWidget->hide();
         return;
@@ -449,6 +571,9 @@ void MemoryViewerWidget::goToAddress(uint32_t address, bool recordHistory, bool 
 
     m_selectedAddress = address;
     m_hasSelection = true;
+    if (recordHistory || !m_hasRangeSelection) {
+        m_rangeAnchor = address;
+    }
 
     // 3. Record or update the navigation state
     if (!m_isNavigatingHistory && address != 0) {
@@ -604,16 +729,20 @@ void MemoryViewerWidget::contextMenuEvent(QContextMenuEvent* event) {
     if (!m_memoryData.empty()) {
         uint32_t addr = addressAtPosition(event->pos());
         if (isValidAddress(addr)) {
-            m_selectedAddress = addr;
-            m_hasSelection = true;
+            if (!m_hasRangeSelection || addr < m_rangeStart || addr > m_rangeEnd) {
+                clearRangeSelection();
+                m_rangeAnchor = addr;
+                m_selectedAddress = addr;
+                m_hasSelection = true;
 
-            // Update current history slot before opening context menu
-            if (!m_isNavigatingHistory && m_navHistoryIndex >= 0 && m_navHistoryIndex < static_cast<int>(m_navHistory.size())) {
-                m_navHistory[m_navHistoryIndex] = {m_selectedAddress, verticalScrollBar()->value(), true};
+                // Update current history slot before opening context menu
+                if (!m_isNavigatingHistory && m_navHistoryIndex >= 0 && m_navHistoryIndex < static_cast<int>(m_navHistory.size())) {
+                    m_navHistory[m_navHistoryIndex] = {m_selectedAddress, verticalScrollBar()->value(), true};
+                }
+
+                emit addressSelected(m_selectedAddress);
+                viewport()->update();
             }
-
-            emit addressSelected(m_selectedAddress);
-            viewport()->update();
             emit contextMenuRequested(addr, event->globalPos());
             return;
         }
@@ -627,6 +756,12 @@ void MemoryViewerWidget::mouseMoveEvent(QMouseEvent* event) {
         m_hoverAddress = addr;
         if (addr != 0) {
             auto it = m_highlights.find(addr);
+            bool hasVarHl = (it != m_highlights.end());
+
+            uint32_t alignedDword = addr & ~3U;
+            uint32_t rawDword = readDwordAt(alignedDword);
+            bool isVTable = isVTableSlotCandidate(alignedDword, rawDword, hasVarHl);
+            bool isPtrTarget = (rawDword != 0 && m_pointerTargetValidator && m_pointerTargetValidator(rawDword));
 
             // Check defined array membership for multi-tier tooltip context
             const DefinedArrayInfo* activeArray = nullptr;
@@ -637,23 +772,35 @@ void MemoryViewerWidget::mouseMoveEvent(QMouseEvent* event) {
                 }
             }
 
-            if (it != m_highlights.end() || activeArray != nullptr) {
+            if (hasVarHl || activeArray != nullptr || isVTable || isPtrTarget) {
                 bool isDark = (palette().color(QPalette::Base).lightness() < 128);
-                uint32_t baseDisplayAddr = (it != m_highlights.end() && it->second.startAddress != 0) ? it->second.startAddress : addr;
+                uint32_t baseDisplayAddr = (hasVarHl && it->second.startAddress != 0) ? it->second.startAddress : addr;
                 QString addrHex = "0x" + QString("%1").arg(baseDisplayAddr, 8, 16, QChar('0')).toUpper();
 
-                QString line1 = (it != m_highlights.end() && !it->second.offset.isEmpty())
+                QString line1 = (hasVarHl && !it->second.offset.isEmpty())
                                     ? QString("<b>%1</b> (%2)").arg(addrHex, it->second.offset)
                                     : QString("<b>%1</b>").arg(addrHex);
 
-                QString line2 = (it != m_highlights.end()) ? (it->second.name.isEmpty() ? it->second.label : it->second.name) : "";
+                QString line2 = hasVarHl ? (it->second.name.isEmpty() ? it->second.label : it->second.name) : "";
 
                 QString line3 = "";
-                if (it != m_highlights.end()) {
-                    line3 = it->second.isPointer ? (isDark ? "<span style='color: #FF7B72;'>[Pointer Target]</span>"
-                                                           : "<span style='color: #B91C1C;'>[Pointer Target]</span>")
-                                                 : (isDark ? "<span style='color: #79C0FF;'>[Documented Variable]</span>"
-                                                           : "<span style='color: #0369A1;'>[Documented Variable]</span>");
+                if (hasVarHl) {
+                    if (it->second.isPointer) {
+                        QString tag = it->second.isProjected ? "[Projected Pointer Target]" : "[Pointer Target]";
+                        line3 = isDark ? QString("<span style='color: #FF7B72;'>%1</span>").arg(tag)
+                                       : QString("<span style='color: #B91C1C;'>%1</span>").arg(tag);
+                    } else {
+                        QString tag = it->second.isProjected ? "[Projected Variable]" : "[Documented Variable]";
+                        line3 = isDark ? QString("<span style='color: #79C0FF;'>%1</span>").arg(tag)
+                                       : QString("<span style='color: #0369A1;'>%1</span>").arg(tag);
+                    }
+                }
+
+                QString vtableTag = "";
+                if (isVTable) {
+                    QString vtCol = isDark ? "#5CEBA0" : "#0D7A42";
+                    vtableTag = QString("<span style='color: %1;'>[VTable Pointer -&gt; 0x%2]</span>")
+                                    .arg(vtCol, QString("%1").arg(rawDword, 8, 16, QChar('0')).toUpper());
                 }
 
                 QString arrayTag = "";
@@ -662,31 +809,49 @@ void MemoryViewerWidget::mouseMoveEvent(QMouseEvent* event) {
 
                     // Clean redundant duplicate size tags from array name (e.g. "[80 bytes] Pointer to Array")
                     QString cleanArrName = activeArray->name;
-                    cleanArrName.remove(QRegularExpression(R"(\[\d+\s*bytes\]\s*)", QRegularExpression::CaseInsensitiveOption));
+                    cleanArrName.remove(QRegularExpression(R"(\[(?:\d+\s*x\s*\d+|\d+)\s*bytes\]\s*)", QRegularExpression::CaseInsensitiveOption));
                     cleanArrName = cleanArrName.trimmed();
 
                     QString tagColor = isDark ? "#D2A8FF" : "#7C3AED";
+                    QString arrLabel = (cleanArrName.isEmpty() || cleanArrName.compare("Array", Qt::CaseInsensitive) == 0 ||
+                                        cleanArrName.compare("Pointer to Array", Qt::CaseInsensitive) == 0)
+                                           ? QString()
+                                           : (cleanArrName + " ");
 
-                    if (cleanArrName.isEmpty() || cleanArrName.compare("Array", Qt::CaseInsensitive) == 0 ||
-                        cleanArrName.compare("Pointer to Array", Qt::CaseInsensitive) == 0) {
-                        arrayTag = QString("<span style='color: %1;'>[Array: (%2 bytes), Offset: +0x%3]</span>")
-                                       .arg(tagColor)
+                    if (activeArray->stride > 0) {
+                        uint32_t elemIdx = offsetInArray / activeArray->stride;
+                        uint32_t elemOff = offsetInArray % activeArray->stride;
+                        uint32_t elemCount = activeArray->size / activeArray->stride;
+                        arrayTag = QString("<span style='color: %1;'>[Array: %2(%3x%4 / %5 bytes) | +0x%6 | Elem #%7 (+0x%8)]</span>")
+                                       .arg(tagColor, arrLabel)
+                                       .arg(elemCount)
+                                       .arg(activeArray->stride)
                                        .arg(activeArray->size)
-                                       .arg(QString::number(offsetInArray, 16).toUpper());
+                                       .arg(QString("%1").arg(offsetInArray, 2, 16, QChar('0')).toUpper())
+                                       .arg(elemIdx)
+                                       .arg(QString("%1").arg(elemOff, 2, 16, QChar('0')).toUpper());
                     } else {
-                        arrayTag = QString("<span style='color: %1;'>[Array: %2 (%3 bytes), Offset: +0x%4]</span>")
-                                       .arg(tagColor)
-                                       .arg(cleanArrName)
+                        arrayTag = QString("<span style='color: %1;'>[Array: %2(%3 bytes), Offset: +0x%4]</span>")
+                                       .arg(tagColor, arrLabel)
                                        .arg(activeArray->size)
                                        .arg(QString::number(offsetInArray, 16).toUpper());
                     }
                 }
 
-                QString tip = QString("<div style='margin:0; padding:0; line-height:120%;'>%1%2%3%4</div>")
+                QString followTag = "";
+                if (isPtrTarget && !isVTable) {
+                    QString fCol = isDark ? "#B0BAC9" : "#4A5568";
+                    followTag = QString("<span style='color: %1;'>Target -&gt; 0x%2 (Double-click / F to follow)</span>")
+                                    .arg(fCol, QString("%1").arg(rawDword, 8, 16, QChar('0')).toUpper());
+                }
+
+                QString tip = QString("<div style='margin:0; padding:0; line-height:120%;'>%1%2%3%4%5%6</div>")
                                   .arg(line1)
                                   .arg(line2.isEmpty() ? "" : "<br>" + line2)
                                   .arg(line3.isEmpty() ? "" : "<br>" + line3)
-                                  .arg(arrayTag.isEmpty() ? "" : "<br>" + arrayTag);
+                                  .arg(vtableTag.isEmpty() ? "" : "<br>" + vtableTag)
+                                  .arg(arrayTag.isEmpty() ? "" : "<br>" + arrayTag)
+                                  .arg(followTag.isEmpty() ? "" : "<br>" + followTag);
 
                 QToolTip::showText(event->globalPosition().toPoint(), tip, viewport());
             } else {
@@ -775,59 +940,83 @@ void MemoryViewerWidget::keyPressEvent(QKeyEvent* event) {
     }
 
     uint32_t step = (m_viewMode == ViewMode::Mode8Bit) ? 1 : ((m_viewMode == ViewMode::Mode16Bit) ? 2 : 4);
+    const bool shiftHeld = (event->modifiers() & Qt::ShiftModifier) != 0;
     const auto* curReg = findRegionForAddress(m_selectedAddress);
     if (!curReg)
         curReg = &m_regions.front();
 
-    if (event->key() == Qt::Key_Up) {
-        if (m_selectedAddress >= curReg->startAddress + 16) {
-            setSelectedAddress(m_selectedAddress - 16, false, false);
+    auto applyArrowMove = [&](uint32_t nextAddr) {
+        if (shiftHeld) {
+            if (m_rangeAnchor == 0)
+                m_rangeAnchor = m_selectedAddress;
+            m_rangeStart = std::min(m_rangeAnchor, nextAddr);
+            m_rangeEnd = std::max(m_rangeAnchor, nextAddr) + (step - 1);
+            m_rangeSpan = (m_rangeEnd - m_rangeStart) + 1;
+            m_hasRangeSelection = (m_rangeSpan > step);
+            updateRangeBanner();
+        } else {
+            clearRangeSelection();
+            m_rangeAnchor = nextAddr;
+        }
+        setSelectedAddress(nextAddr, false, false);
+    };
+
+    if (event->key() == Qt::Key_Up || event->key() == Qt::Key_PageUp) {
+        uint32_t delta = (event->key() == Qt::Key_PageUp) ? 256U : 16U;
+        if (m_selectedAddress >= curReg->startAddress + delta) {
+            applyArrowMove(m_selectedAddress - delta);
+        } else if (event->key() == Qt::Key_PageUp) {
+            applyArrowMove(curReg->startAddress + (m_selectedAddress % 16));
         } else {
             // Cross boundary into previous memory segment if available
             int regIdx = static_cast<int>(curReg - &m_regions.front());
             if (regIdx > 0) {
                 const auto& prevReg = m_regions[regIdx - 1];
                 uint32_t targetEnd = prevReg.startAddress + static_cast<uint32_t>(prevReg.size) - 16 + (m_selectedAddress % 16);
-                setSelectedAddress(targetEnd, false, false);
+                applyArrowMove(targetEnd);
             }
         }
         event->accept();
         return;
-    } else if (event->key() == Qt::Key_Down) {
-        if (m_selectedAddress + 16 < curReg->startAddress + curReg->size) {
-            setSelectedAddress(m_selectedAddress + 16, false, false);
+    } else if (event->key() == Qt::Key_Down || event->key() == Qt::Key_PageDown) {
+        uint32_t delta = (event->key() == Qt::Key_PageDown) ? 256U : 16U;
+        if (m_selectedAddress + delta < curReg->startAddress + curReg->size) {
+            applyArrowMove(m_selectedAddress + delta);
+        } else if (event->key() == Qt::Key_PageDown) {
+            uint32_t lastRow = curReg->startAddress + static_cast<uint32_t>(curReg->size) - 16U;
+            applyArrowMove(lastRow + (m_selectedAddress % 16));
         } else {
             // Cross boundary into next memory segment if available
             int regIdx = static_cast<int>(curReg - &m_regions.front());
             if (regIdx + 1 < static_cast<int>(m_regions.size())) {
                 const auto& nextReg = m_regions[regIdx + 1];
                 uint32_t targetStart = nextReg.startAddress + (m_selectedAddress % 16);
-                setSelectedAddress(targetStart, false, false);
+                applyArrowMove(targetStart);
             }
         }
         event->accept();
         return;
     } else if (event->key() == Qt::Key_Left) {
         if (m_selectedAddress >= curReg->startAddress + step) {
-            setSelectedAddress(m_selectedAddress - step, false, false);
+            applyArrowMove(m_selectedAddress - step);
         } else {
             int regIdx = static_cast<int>(curReg - &m_regions.front());
             if (regIdx > 0) {
                 const auto& prevReg = m_regions[regIdx - 1];
-                uint32_t targetEnd = prevReg.startAddress + static_cast<uint32_t>(prevReg.size) - 16 - step;
-                setSelectedAddress(targetEnd, false, false);
+                uint32_t targetEnd = prevReg.startAddress + static_cast<uint32_t>(prevReg.size) - step;
+                applyArrowMove(targetEnd);
             }
         }
         event->accept();
         return;
     } else if (event->key() == Qt::Key_Right) {
         if (m_selectedAddress + step < curReg->startAddress + curReg->size) {
-            setSelectedAddress(m_selectedAddress + step, false, false);
+            applyArrowMove(m_selectedAddress + step);
         } else {
             int regIdx = static_cast<int>(curReg - &m_regions.front());
             if (regIdx + 1 < static_cast<int>(m_regions.size())) {
                 const auto& nextReg = m_regions[regIdx + 1];
-                setSelectedAddress(nextReg.startAddress, false, false);
+                applyArrowMove(nextReg.startAddress);
             }
         }
         event->accept();
@@ -1008,12 +1197,29 @@ void MemoryViewerWidget::paintEvent(QPaintEvent*) {
 
     const QColor pointerColor = isDark ? QColor(255, 123, 114) : QColor(190, 20, 20);  // Crimson in light mode
     const QColor variableColor = isDark ? QColor(121, 192, 255) : QColor(9, 105, 218); // Cobalt blue in light mode
+    const QColor vtableColor = isDark ? QColor(92, 235, 160) : QColor(13, 122, 66);
+    const QColor vtableBgColor = isDark ? QColor(28, 118, 76, 115) : QColor(202, 240, 218, 190);
     const QColor activeContextBg = isDark ? QColor(22, 48, 72, 160) : QColor(210, 232, 255, 180);
+    const QColor flashFillRgb = isDark ? QColor(48, 240, 155) : QColor(32, 192, 118);
+    const QColor flashBorderRgb = isDark ? QColor(64, 255, 172) : QColor(16, 152, 92);
 
     // Array styling colors
     const QColor arrayBgColor = isDark ? QColor(121, 40, 202, 75) : QColor(138, 43, 226, 35);
     const QColor arrayBorderColor = isDark ? QColor(163, 113, 247, 180) : QColor(138, 43, 226, 120);
     const QColor rangeSelectBgColor = isDark ? QColor(138, 75, 175, 120) : QColor(160, 100, 220, 70);
+
+    auto getFlashEase = [&](size_t startOff, size_t count) -> float {
+        if (!m_anyFlashActive || m_byteFlashTimers.empty())
+            return 0.0f;
+        float maxT = 0.0f;
+        for (size_t k = 0; k < count && (startOff + k) < m_byteFlashTimers.size(); ++k) {
+            maxT = std::max(maxT, m_byteFlashTimers[startOff + k]);
+        }
+        if (maxT <= 0.005f)
+            return 0.0f;
+        float norm = std::min(1.0f, maxT / CHANGE_FLASH_DURATION);
+        return norm * norm;
+    };
 
     static const char hexCharsUpper[] = "0123456789ABCDEF";
 
@@ -1064,12 +1270,24 @@ void MemoryViewerWidget::paintEvent(QPaintEvent*) {
                         painter.fillRect(QRect(bx - 1, y, byteWidth + 2, m_lineHeight), activeContextBg);
                     }
 
+                    float bFlashEase = getFlashEase(bo, 1);
+                    if (bFlashEase > 0.005f) {
+                        QColor fCol = flashFillRgb;
+                        fCol.setAlpha(static_cast<int>(115.0f * bFlashEase));
+                        painter.fillRect(QRect(bx - 1, y, byteWidth + 2, m_lineHeight), fCol);
+                    }
+
                     // Tier 4: Cursor focus box
                     if (m_hasSelection && currAddr == m_selectedAddress) {
                         QRect selRect(bx - 2, y, byteWidth + 4, m_lineHeight);
                         painter.fillRect(selRect, selectionBgColor);
                         painter.setPen(selectionBorderColor);
                         painter.drawRect(selRect);
+                    } else if (bFlashEase > 0.005f) {
+                        QColor bdCol = flashBorderRgb;
+                        bdCol.setAlpha(static_cast<int>(200.0f * bFlashEase));
+                        painter.setPen(bdCol);
+                        painter.drawRect(QRect(bx - 1, y, byteWidth + 2, m_lineHeight - 1));
                     }
 
                     // Tier 3: Foreground text with nibble-level pointer mask support
@@ -1131,11 +1349,23 @@ void MemoryViewerWidget::paintEvent(QPaintEvent*) {
                         painter.fillRect(QRect(wx - 1, y, wordWidth + 2, m_lineHeight), activeContextBg);
                     }
 
+                    float wFlashEase = getFlashEase(dataOffset + (i * 2), 2);
+                    if (wFlashEase > 0.005f) {
+                        QColor fCol = flashFillRgb;
+                        fCol.setAlpha(static_cast<int>(115.0f * wFlashEase));
+                        painter.fillRect(QRect(wx - 1, y, wordWidth + 2, m_lineHeight), fCol);
+                    }
+
                     if (m_hasSelection && (m_selectedAddress & ~1U) == wordAddr) {
                         QRect selRect(wx - 2, y, wordWidth + 4, m_lineHeight);
                         painter.fillRect(selRect, selectionBgColor);
                         painter.setPen(selectionBorderColor);
                         painter.drawRect(selRect);
+                    } else if (wFlashEase > 0.005f) {
+                        QColor bdCol = flashBorderRgb;
+                        bdCol.setAlpha(static_cast<int>(200.0f * wFlashEase));
+                        painter.setPen(bdCol);
+                        painter.drawRect(QRect(wx - 1, y, wordWidth + 2, m_lineHeight - 1));
                     }
 
                     for (int b = 0; b < 2; ++b) {
@@ -1208,11 +1438,23 @@ void MemoryViewerWidget::paintEvent(QPaintEvent*) {
                         painter.fillRect(QRect(dx - 1, y, dwordWidth + 2, m_lineHeight), activeContextBg);
                     }
 
+                    float fFlashEase = getFlashEase(dataOffset + (i * 4), 4);
+                    if (fFlashEase > 0.005f) {
+                        QColor fCol = flashFillRgb;
+                        fCol.setAlpha(static_cast<int>(115.0f * fFlashEase));
+                        painter.fillRect(QRect(dx - 1, y, dwordWidth + 2, m_lineHeight), fCol);
+                    }
+
                     if (m_hasSelection && (m_selectedAddress & ~3U) == dwordAddr) {
                         QRect selRect(dx - 2, y, dwordWidth + 4, m_lineHeight);
                         painter.fillRect(selRect, selectionBgColor);
                         painter.setPen(selectionBorderColor);
                         painter.drawRect(selRect);
+                    } else if (fFlashEase > 0.005f) {
+                        QColor bdCol = flashBorderRgb;
+                        bdCol.setAlpha(static_cast<int>(200.0f * fFlashEase));
+                        painter.setPen(bdCol);
+                        painter.drawRect(QRect(dx - 1, y, dwordWidth + 2, m_lineHeight - 1));
                     }
 
                     uint32_t rawVal = 0;
@@ -1274,8 +1516,22 @@ void MemoryViewerWidget::paintEvent(QPaintEvent*) {
                             break;
                         }
                     }
+                    uint32_t dwordRawVal = readDwordAt(dwordAddr);
+                    bool dwordHasVarHl = (m_highlights.find(dwordAddr) != m_highlights.end());
+                    bool dwordIsVTable = isVTableSlotCandidate(dwordAddr, dwordRawVal, dwordHasVarHl);
+                    if (dwordIsVTable && !childActive) {
+                        painter.fillRect(QRect(dx - 1, y, dwordWidth + 2, m_lineHeight), vtableBgColor);
+                    }
+
                     if (childActive) {
                         painter.fillRect(QRect(dx - 1, y, dwordWidth + 2, m_lineHeight), activeContextBg);
+                    }
+
+                    float dFlashEase = getFlashEase(dataOffset + (i * 4), 4);
+                    if (dFlashEase > 0.005f) {
+                        QColor fCol = flashFillRgb;
+                        fCol.setAlpha(static_cast<int>(115.0f * dFlashEase));
+                        painter.fillRect(QRect(dx - 1, y, dwordWidth + 2, m_lineHeight), fCol);
                     }
 
                     if (m_hasSelection && (m_selectedAddress & ~3U) == dwordAddr) {
@@ -1283,6 +1539,11 @@ void MemoryViewerWidget::paintEvent(QPaintEvent*) {
                         painter.fillRect(selRect, selectionBgColor);
                         painter.setPen(selectionBorderColor);
                         painter.drawRect(selRect);
+                    } else if (dFlashEase > 0.005f) {
+                        QColor bdCol = flashBorderRgb;
+                        bdCol.setAlpha(static_cast<int>(200.0f * dFlashEase));
+                        painter.setPen(bdCol);
+                        painter.drawRect(QRect(dx - 1, y, dwordWidth + 2, m_lineHeight - 1));
                     }
 
                     for (int b = 0; b < 4; ++b) {
@@ -1315,6 +1576,9 @@ void MemoryViewerWidget::paintEvent(QPaintEvent*) {
                                 painter.setPen(it->second.isPointer ? pointerColor : variableColor);
                                 painter.drawText(bx, y + m_charHeight, QString("%1").arg(byteVal, 2, 16, QChar('0')).toUpper());
                             }
+                        } else if (dwordIsVTable) {
+                            painter.setPen(vtableColor);
+                            painter.drawText(bx, y + m_charHeight, QString("%1").arg(byteVal, 2, 16, QChar('0')).toUpper());
                         } else {
                             painter.setPen(byteVal == 0 ? zeroColor : textColor);
                             painter.drawText(bx, y + m_charHeight, QString("%1").arg(byteVal, 2, 16, QChar('0')).toUpper());
@@ -1325,6 +1589,8 @@ void MemoryViewerWidget::paintEvent(QPaintEvent*) {
         }
 
         // ASCII Preview Column
+        uint32_t asciiCellBytes = (m_viewMode == ViewMode::Mode8Bit) ? 1U : ((m_viewMode == ViewMode::Mode16Bit) ? 2U : 4U);
+        uint32_t alignedSelVA = m_selectedAddress & ~(asciiCellBytes - 1U);
         for (int b = 0; b < 16; ++b) {
             size_t byteOffset = dataOffset + b;
             uint32_t currByteAddr = rowAddress + b;
@@ -1333,6 +1599,13 @@ void MemoryViewerWidget::paintEvent(QPaintEvent*) {
             if (byteOffset < m_memoryData.size()) {
                 uint8_t byteVal = m_memoryData[byteOffset];
                 QChar asciiCh = (byteVal >= 32 && byteVal <= 126) ? QChar(byteVal) : QChar('.');
+                auto it = m_highlights.find(currByteAddr);
+                bool bIsVTable = false;
+                if (it == m_highlights.end() && (m_viewMode == ViewMode::Mode32Bit || m_viewMode == ViewMode::Mode32BitBE)) {
+                    uint32_t dwBase = currByteAddr & ~3U;
+                    uint32_t dwVal = readDwordAt(dwBase);
+                    bIsVTable = isVTableSlotCandidate(dwBase, dwVal, m_highlights.find(dwBase) != m_highlights.end());
+                }
 
                 // Array background highlight for ASCII column
                 for (const auto& arr : m_definedArrays) {
@@ -1342,13 +1615,30 @@ void MemoryViewerWidget::paintEvent(QPaintEvent*) {
                     }
                 }
 
-                if (m_hasRangeSelection && currByteAddr >= m_rangeStart && currByteAddr <= m_rangeEnd) {
-                    painter.fillRect(QRect(ax, y, m_charWidth, m_lineHeight), rangeSelectBgColor);
+                if (bIsVTable) {
+                    painter.fillRect(QRect(ax, y, m_charWidth, m_lineHeight), vtableBgColor);
                 }
 
-                auto it = m_highlights.find(currByteAddr);
-                if (it != m_highlights.end()) {
+                if (m_hasRangeSelection && currByteAddr >= m_rangeStart && currByteAddr <= m_rangeEnd) {
+                    painter.fillRect(QRect(ax, y, m_charWidth, m_lineHeight), rangeSelectBgColor);
+                } else if (!m_hasRangeSelection && m_hasSelection && currByteAddr >= alignedSelVA &&
+                           currByteAddr < alignedSelVA + asciiCellBytes) {
+                    painter.fillRect(QRect(ax, y, m_charWidth, m_lineHeight), selectionBgColor);
+                }
+
+                float aFlashEase = getFlashEase(byteOffset, 1);
+                if (aFlashEase > 0.005f) {
+                    QColor afCol = flashFillRgb;
+                    afCol.setAlpha(static_cast<int>(105.0f * aFlashEase));
+                    painter.fillRect(QRect(ax, y, m_charWidth, m_lineHeight), afCol);
+                }
+
+                if (aFlashEase > 0.35f) {
+                    painter.setPen(isDark ? QColor(180, 255, 220) : QColor(8, 88, 48));
+                } else if (it != m_highlights.end()) {
                     painter.setPen(it->second.isPointer ? pointerColor : variableColor);
+                } else if (bIsVTable) {
+                    painter.setPen(vtableColor);
                 } else {
                     painter.setPen(asciiColor);
                 }

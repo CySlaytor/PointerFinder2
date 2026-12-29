@@ -1,11 +1,14 @@
 #include "EditValueDescriptionsDialog.h"
 
+#include "Models/GlobalSettings.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QShortcut>
 #include <QVBoxLayout>
 
 namespace PointerFinder2::UI {
@@ -80,6 +83,21 @@ void EditValueDescriptionsDialog::setupLayout(const QStringList& initialDescript
     headerLabel->setWordWrap(true);
     mainLayout->addWidget(headerLabel);
 
+    auto* toolsRow = new QHBoxLayout();
+    toolsRow->setSpacing(6);
+    auto* addBitsBtn = new QPushButton("+ Bit0..Bit7", this);
+    addBitsBtn->setFixedHeight(22);
+    addBitsBtn->setAutoDefault(false);
+    addBitsBtn->setDefault(false);
+    auto* clearAllBtn = new QPushButton("Clear All", this);
+    clearAllBtn->setFixedHeight(22);
+    clearAllBtn->setAutoDefault(false);
+    clearAllBtn->setDefault(false);
+    toolsRow->addWidget(addBitsBtn);
+    toolsRow->addWidget(clearAllBtn);
+    toolsRow->addStretch();
+    mainLayout->addLayout(toolsRow);
+
     m_descriptionsTextEdit = new QPlainTextEdit(this);
     QFont monoFont("Consolas", 10);
     monoFont.setStyleHint(QFont::Monospace);
@@ -119,6 +137,25 @@ void EditValueDescriptionsDialog::setupLayout(const QStringList& initialDescript
     btnLayout->addWidget(m_saveBtn);
     btnLayout->addWidget(m_cancelBtn);
     mainLayout->addLayout(btnLayout);
+
+    connect(addBitsBtn, &QPushButton::clicked, this, [this]() {
+        QString delim = DataModels::GlobalSettings::codeNoteSuffix;
+        if (delim.isEmpty())
+            delim = "=";
+        QString cur = m_descriptionsTextEdit->toPlainText();
+        for (int b = 0; b < 8; ++b) {
+            if (!cur.isEmpty() && !cur.endsWith('\n'))
+                cur += "\n";
+            cur += QString("Bit%1%2Flag %1").arg(b).arg(delim);
+        }
+        m_descriptionsTextEdit->setPlainText(cur);
+    });
+    connect(clearAllBtn, &QPushButton::clicked, this, [this]() { m_descriptionsTextEdit->clear(); });
+
+    auto* ctrlEnter = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return), this);
+    connect(ctrlEnter, &QShortcut::activated, this, &EditValueDescriptionsDialog::onSaveClicked);
+    auto* ctrlEnterKp = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Enter), this);
+    connect(ctrlEnterKp, &QShortcut::activated, this, &EditValueDescriptionsDialog::onSaveClicked);
 
     connect(m_saveBtn, &QPushButton::clicked, this, &EditValueDescriptionsDialog::onSaveClicked);
     connect(m_cancelBtn, &QPushButton::clicked, this, &QDialog::reject);

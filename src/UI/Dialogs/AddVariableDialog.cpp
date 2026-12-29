@@ -4,15 +4,25 @@
 #include <QDir>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMessageBox>
+#include <QRegularExpression>
+#include <QRegularExpressionValidator>
 #include <QSettings>
 #include <QVBoxLayout>
 
+#include <cstdlib>
+
 namespace PointerFinder2::UI {
 
-AddVariableDialog::AddVariableDialog(const QString& defaultType, const QString& defaultName, QWidget* parent) : QDialog(parent) {
-    setWindowTitle("Add Variable");
+AddVariableDialog::AddVariableDialog(const QString& defaultType, const QString& defaultName, QWidget* parent)
+    : AddVariableDialog(defaultType, defaultName, "", 0, false, parent) {}
+
+AddVariableDialog::AddVariableDialog(const QString& defaultType, const QString& defaultName, const QString& scopeDisplay,
+                                     int32_t defaultOffset, bool isEditing, QWidget* parent)
+    : QDialog(parent), m_scopeDisplay(scopeDisplay), m_parsedOffset(defaultOffset), m_isEditing(isEditing) {
+    setWindowTitle(isEditing ? "Edit Variable" : "Add Variable");
     setModal(true);
-    setFixedSize(365, 104);
+    setFixedSize(410, scopeDisplay.isEmpty() ? 104 : 132);
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
     setupLayout(defaultType, defaultName);
@@ -57,6 +67,29 @@ void AddVariableDialog::setupLayout(const QString& defaultType, const QString& d
     auto* mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(10, 10, 10, 10);
     mainLayout->setSpacing(8);
+
+    if (!m_scopeDisplay.isEmpty()) {
+        auto* scopeRow = new QHBoxLayout();
+        scopeRow->setSpacing(6);
+        auto* scopeLbl = new QLabel(QString("<b>Scope:</b> %1").arg(m_scopeDisplay), this);
+        scopeRow->addWidget(scopeLbl);
+        scopeRow->addStretch();
+
+        QString hexOff = "0x" + QString("%1").arg(std::abs(m_parsedOffset), 2, 16, QChar('0')).toUpper();
+        if (m_isEditing) {
+            auto* offLbl = new QLabel(QString("Offset: %1%2").arg(m_parsedOffset < 0 ? "-" : "", hexOff), this);
+            scopeRow->addWidget(offLbl);
+        } else {
+            scopeRow->addWidget(new QLabel("Offset:", this));
+            m_offsetEdit = new QLineEdit(hexOff, this);
+            m_offsetEdit->setFont(QFont("Consolas", 9));
+            m_offsetEdit->setFixedWidth(84);
+            m_offsetEdit->setValidator(
+                new QRegularExpressionValidator(QRegularExpression(R"(^[\+\-]?(?:0[xX])?[0-9a-fA-F]*$)"), m_offsetEdit));
+            scopeRow->addWidget(m_offsetEdit);
+        }
+        mainLayout->addLayout(scopeRow);
+    }
 
     // Side-by-side columns: Compact Data Type on the left, Variable Name on the right
     auto* fieldsLayout = new QHBoxLayout();
@@ -117,9 +150,32 @@ void AddVariableDialog::setupLayout(const QString& defaultType, const QString& d
     buttonLayout->addWidget(m_cancelButton);
     mainLayout->addLayout(buttonLayout);
 
-    connect(m_okButton, &QPushButton::clicked, this, &QDialog::accept);
+    auto tryAccept = [this]() {
+        if (m_offsetEdit) {
+            QString clean = m_offsetEdit->text().trimmed();
+            bool neg = clean.startsWith('-');
+            if (clean.startsWith('-') || clean.startsWith('+'))
+                clean = clean.mid(1);
+            if (clean.startsWith("0x", Qt::CaseInsensitive))
+                clean = clean.mid(2);
+            bool ok = false;
+            uint32_t absVal = clean.toUInt(&ok, 16);
+            if (!ok) {
+                QMessageBox::warning(this, "Invalid Offset", "Invalid offset format. Enter hexadecimal characters (0-9, A-F).");
+                return;
+            }
+            m_parsedOffset = neg ? -static_cast<int32_t>(absVal) : static_cast<int32_t>(absVal);
+            m_hasCustomOffset = true;
+        }
+        accept();
+    };
+
+    connect(m_okButton, &QPushButton::clicked, this, tryAccept);
     connect(m_cancelButton, &QPushButton::clicked, this, &QDialog::reject);
-    connect(m_nameEdit, &QLineEdit::returnPressed, this, &QDialog::accept);
+    connect(m_nameEdit, &QLineEdit::returnPressed, this, tryAccept);
+    if (m_offsetEdit) {
+        connect(m_offsetEdit, &QLineEdit::returnPressed, this, tryAccept);
+    }
 
     m_nameEdit->setFocus();
     m_nameEdit->selectAll();

@@ -32,7 +32,7 @@ std::optional<uint32_t> StructureAnalyzer::readMemoryDword(uint32_t address, Emu
 ScopeMatch StructureAnalyzer::findBestScopeForAddress(uint32_t selectedAddr, uint32_t rootBaseAddress,
                                                       const std::vector<ScopeCandidate>& scopes, Emulators::IEmulatorManager* manager,
                                                       const std::vector<uint8_t>& snapshotMemory, bool rootIsArray,
-                                                      uint32_t rootArraySize, bool rootPointerIsArray) {
+                                                      uint32_t rootArraySize, bool rootPointerIsArray, void* preferredScopeIdentifier) {
     ScopeMatch best;
     if (!manager || selectedAddr == 0 || rootBaseAddress == 0)
         return best;
@@ -64,43 +64,62 @@ ScopeMatch StructureAnalyzer::findBestScopeForAddress(uint32_t selectedAddr, uin
     }
 
     std::vector<ScopeCandidate> allScopes;
-    allScopes.push_back({nullptr, initialParentBase, 0, rootIsArray || rootPointerIsArray, rootArraySize});
+    allScopes.push_back({nullptr, initialParentBase, 0, rootIsArray || rootPointerIsArray, rootArraySize, false});
     allScopes.insert(allScopes.end(), scopes.begin(), scopes.end());
 
     constexpr uint32_t MAX_STRUCT_SPAN = 0x10000; // 64 KB struct span
-    int maxDepthMatched = -1;
+    bool hasBest = false;
     uint32_t smallestOffset = 0xFFFFFFFF;
+    bool bestIsPreferred = false;
+    bool bestIsBoundedArray = false;
+    int maxDepthMatched = -1;
+    bool bestIsConcrete = false;
 
     for (const auto& scope : allScopes) {
-        if (scope.isArrayScope && scope.arraySize > 0) {
+        bool isBoundedArray = (scope.isArrayScope && scope.arraySize > 0);
+        if (isBoundedArray) {
             // Address falls strictly within defined array boundaries
-            if (selectedAddr >= scope.targetBase && selectedAddr < scope.targetBase + scope.arraySize) {
-                uint32_t delta = selectedAddr - scope.targetBase;
-                if (scope.depth >= maxDepthMatched) {
-                    maxDepthMatched = scope.depth;
-                    smallestOffset = delta;
-                    best.scopeIdentifier = scope.identifier;
-                    best.baseAddress = scope.targetBase;
-                    best.offset = static_cast<int32_t>(delta);
-                    best.depth = scope.depth;
-                    best.isValid = true;
-                    best.isArrayScope = true;
-                }
+            if (selectedAddr < scope.targetBase || selectedAddr >= scope.targetBase + scope.arraySize) {
+                continue;
             }
-        } else if (selectedAddr >= scope.targetBase) {
-            uint32_t delta = selectedAddr - scope.targetBase;
-            if (delta < MAX_STRUCT_SPAN) {
-                if (scope.depth > maxDepthMatched || (scope.depth == maxDepthMatched && delta < smallestOffset)) {
-                    maxDepthMatched = scope.depth;
-                    smallestOffset = delta;
-                    best.scopeIdentifier = scope.identifier;
-                    best.baseAddress = scope.targetBase;
-                    best.offset = static_cast<int32_t>(delta);
-                    best.depth = scope.depth;
-                    best.isValid = true;
-                    best.isArrayScope = false;
-                }
-            }
+        } else if (selectedAddr < scope.targetBase || (selectedAddr - scope.targetBase) >= MAX_STRUCT_SPAN) {
+            continue;
+        }
+
+        uint32_t delta = selectedAddr - scope.targetBase;
+        bool isPreferred = (preferredScopeIdentifier != nullptr && scope.identifier == preferredScopeIdentifier);
+        bool isConcrete = !scope.isDynamicProjection;
+
+        bool isBetter = false;
+        if (!hasBest) {
+            isBetter = true;
+        } else if (delta != smallestOffset) {
+            isBetter = (delta < smallestOffset);
+        } else if (isPreferred != bestIsPreferred) {
+            isBetter = isPreferred;
+        } else if (isBoundedArray != bestIsBoundedArray) {
+            isBetter = isBoundedArray;
+        } else if (scope.depth != maxDepthMatched) {
+            isBetter = (scope.depth > maxDepthMatched);
+        } else if (isConcrete != bestIsConcrete) {
+            isBetter = isConcrete;
+        }
+
+        if (isBetter) {
+            hasBest = true;
+            smallestOffset = delta;
+            bestIsPreferred = isPreferred;
+            bestIsBoundedArray = isBoundedArray;
+            maxDepthMatched = scope.depth;
+            bestIsConcrete = isConcrete;
+
+            best.scopeIdentifier = scope.identifier;
+            best.baseAddress = scope.targetBase;
+            best.offset = static_cast<int32_t>(delta);
+            best.depth = scope.depth;
+            best.isValid = true;
+            best.isArrayScope = scope.isArrayScope;
+            best.isDynamicProjection = scope.isDynamicProjection;
         }
     }
 

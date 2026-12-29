@@ -19,6 +19,9 @@ namespace PointerFinder2::UI {
 class AddressFilterProxyModel : public QSortFilterProxyModel {
     Q_OBJECT
   public:
+    static constexpr int ROLE_FULL_NOTE_TEXT = Qt::UserRole + 1;
+    static constexpr int ROLE_HIERARCHY_TEXT = Qt::UserRole + 2;
+
     explicit AddressFilterProxyModel(QObject* parent = nullptr) : QSortFilterProxyModel(parent) {}
 
     void setSearchFilter(const QString& filter) {
@@ -39,9 +42,11 @@ class AddressFilterProxyModel : public QSortFilterProxyModel {
 
         QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
         QString text = sourceModel()->data(idx, Qt::DisplayRole).toString();
+        QString fullNote = sourceModel()->data(idx, ROLE_FULL_NOTE_TEXT).toString();
+        QString hierText = sourceModel()->data(idx, ROLE_HIERARCHY_TEXT).toString();
         QVariant addrData = sourceModel()->data(idx, Qt::UserRole);
         uint32_t addr = addrData.isValid() ? addrData.toUInt() : 0;
-        QString addrHexClean = QString::number(addr, 16).toUpper();
+        QString addrHexClean = QString("%1").arg(addr, 8, 16, QChar('0')).toUpper();
 
         for (const auto& word : m_filterWords) {
             QString cleanWord = word;
@@ -49,9 +54,11 @@ class AddressFilterProxyModel : public QSortFilterProxyModel {
                 cleanWord = cleanWord.mid(2);
             }
             bool matchText = text.contains(word, Qt::CaseInsensitive);
+            bool matchNote = fullNote.contains(word, Qt::CaseInsensitive);
+            bool matchHier = hierText.contains(word, Qt::CaseInsensitive);
             bool matchHex = (!cleanWord.isEmpty() && addrHexClean.contains(cleanWord, Qt::CaseInsensitive));
 
-            if (!matchText && !matchHex) {
+            if (!matchText && !matchNote && !matchHier && !matchHex) {
                 return false;
             }
         }

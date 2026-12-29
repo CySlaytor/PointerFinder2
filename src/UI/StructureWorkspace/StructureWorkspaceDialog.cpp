@@ -44,25 +44,26 @@ using namespace PointerFinder2::DataModels;
 using namespace PointerFinder2::Core;
 
 namespace {
-bool parseHeaderArrayByteSize(const QString& headerComment, CodeNoteEditorWidget* codeNoteEditor, uint32_t* outSize, bool* outIsPointer) {
+bool parseHeaderArrayByteSize(const QString& headerComment, CodeNoteEditorWidget* codeNoteEditor, uint32_t* outSize, bool* outIsPointer,
+                              const QString& canonicalNote = QString()) {
     QString header = headerComment.trimmed();
-    if (header.isEmpty() && codeNoteEditor) {
-        header = codeNoteEditor->toPlainText().split('\n').value(0).trimmed();
+    if (header.isEmpty()) {
+        if (!canonicalNote.isEmpty()) {
+            header = canonicalNote.split('\n').value(0).trimmed();
+        } else if (codeNoteEditor) {
+            header = codeNoteEditor->toPlainText().split('\n').value(0).trimmed();
+        }
     }
 
     if (outIsPointer) {
         *outIsPointer = header.contains("Pointer", Qt::CaseInsensitive);
     }
 
-    static const QRegularExpression arrayRx(R"(\[(?:(\d+)\s*x\s*(\d+)|(\d+))\s*bytes\])", QRegularExpression::CaseInsensitiveOption);
-    auto match = arrayRx.match(header);
-    if (match.hasMatch()) {
+    uint32_t totalBytes = 0;
+    uint32_t stride = 0;
+    if (CodeNoteHierarchyEngine::parseArrayDimensionsFromText(header, totalBytes, stride)) {
         if (outSize) {
-            if (!match.captured(1).isEmpty() && !match.captured(2).isEmpty()) {
-                *outSize = match.captured(1).toUInt() * match.captured(2).toUInt();
-            } else if (!match.captured(3).isEmpty()) {
-                *outSize = match.captured(3).toUInt();
-            }
+            *outSize = totalBytes;
         }
         return true;
     }
@@ -264,6 +265,16 @@ void StructureWorkspaceDialog::keyPressEvent(QKeyEvent* event) {
     bool isTextInput = fw && (qobject_cast<QLineEdit*>(fw) || qobject_cast<QPlainTextEdit*>(fw) || qobject_cast<QTextEdit*>(fw));
 
     if (!isTextInput) {
+        if (event->matches(QKeySequence::Undo)) {
+            event->accept();
+            onUndoRequested();
+            return;
+        }
+        if (event->matches(QKeySequence::Redo)) {
+            event->accept();
+            onRedoRequested();
+            return;
+        }
         if (event->key() == Qt::Key_Backspace || (event->modifiers() & Qt::AltModifier && event->key() == Qt::Key_Left)) {
             if (m_memoryViewer && m_memoryViewer->canNavigateBack()) {
                 event->accept();
@@ -371,6 +382,9 @@ void StructureWorkspaceDialog::setupLayout() {
     middleLayout->addLayout(viewerTopRow);
 
     m_memoryViewer = new Widgets::MemoryViewerWidget(m_middleContainer);
+    m_memoryViewer->setPointerTargetValidator([this](uint32_t val) {
+        return m_manager && m_manager->isValidPointerTarget(val);
+    });
     middleLayout->addWidget(m_memoryViewer, 1);
 
     // Enforce the 32-bit content width floor so the splitter cannot shrink Panel 2 past its grid
@@ -504,6 +518,15 @@ void StructureWorkspaceDialog::setupLayout() {
     connect(m_hierarchyWidget, &StructureHierarchyWidget::followPointerTargetRequested, this,
             &StructureWorkspaceDialog::onFollowTreePointerTargetRequested);
     connect(m_hierarchyWidget, &StructureHierarchyWidget::removeNodeClicked, this, &StructureWorkspaceDialog::onRemoveNodeClicked);
+    connect(m_hierarchyWidget, &StructureHierarchyWidget::aboutToMutateTree, this, [this](const QString& label) {
+        if (m_currentBaseAddress != 0) {
+            m_pendingMutationLabel = label;
+            m_pendingUndoSnapshot = {m_currentBaseAddress, m_canonicalNoteText, label};
+            m_hasPendingUndoSnapshot = true;
+        }
+    });
+    connect(m_hierarchyWidget, &StructureHierarchyWidget::undoRequested, this, &StructureWorkspaceDialog::onUndoRequested);
+    connect(m_hierarchyWidget, &StructureHierarchyWidget::redoRequested, this, &StructureWorkspaceDialog::onRedoRequested);
     connect(m_hierarchyWidget, &StructureHierarchyWidget::treeDataChanged, this, &StructureWorkspaceDialog::onTreeDataChanged);
     connect(m_hierarchyWidget, &StructureHierarchyWidget::treeSelectionChanged, this, &StructureWorkspaceDialog::onTreeSelectionChanged);
     connect(m_hierarchyWidget, &StructureHierarchyWidget::statusMessageRequested, this,
@@ -535,6 +558,7 @@ void StructureWorkspaceDialog::setupLayout() {
     // Code Note Panel Connections
     connect(m_codeNoteEditor, &CodeNoteEditorWidget::fixHierarchyClicked, this, &StructureWorkspaceDialog::onFixHierarchyClicked);
     connect(m_codeNoteEditor, &CodeNoteEditorWidget::hierarchyStyleChanged, this, &StructureWorkspaceDialog::onHierarchyStyleChanged);
+    connect(m_codeNoteEditor, &CodeNoteEditorWidget::textEdited, this, &StructureWorkspaceDialog::onCodeNoteTextEdited);
     connect(m_codeNoteEditor, &CodeNoteEditorWidget::statusMessageRequested, this,
             [this](const QString& message) { showStatusMessage(message); });
 
@@ -711,7 +735,7 @@ void StructureWorkspaceDialog::onNewAddressClicked() {
         // Check if address already exists in code notes
         auto it = std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(), [&](const RaCodeNote& n) { return n.address == address; });
 
-        if (it != m_gameData.notes.begin() && it != m_gameData.notes.end()) {
+        if (it != m_gameData.notes.end()) {
             auto reply =
                 QMessageBox::question(this, "Address Exists",
                                       QString("A code note for address 0x%1 already exists (%2).\n\nWould you like to switch to it?")
@@ -725,12 +749,14 @@ void StructureWorkspaceDialog::onNewAddressClicked() {
 
         RaCodeNote newNote;
         newNote.address = address;
-        newNote.addressHex = QString("0x%1").arg(address, 8, 16, QChar('0')).toUpper();
+        newNote.addressHex = "0x" + QString("%1").arg(address, 8, 16, QChar('0')).toUpper();
         newNote.noteText = initialNote;
+        newNote.diskNoteText.clear();
         newNote.title = RaStorageService::extractTitleFromNote(initialNote);
         newNote.author = "Local";
         newNote.isModified = false;
         newNote.isLocalOnly = true;
+        newNote.hasUnsavedChanges = true;
 
         m_gameData.notes.push_back(newNote);
 
@@ -775,16 +801,19 @@ void StructureWorkspaceDialog::onCloneStrideClicked() {
             it->noteText = g.noteText;
             it->title = g.title;
             it->isModified = !it->isLocalOnly;
+            it->hasUnsavedChanges = (it->noteText != it->diskNoteText);
             updatedCount++;
         } else {
             RaCodeNote newNote;
             newNote.address = g.address;
-            newNote.addressHex = QString("0x%1").arg(g.address, 8, 16, QChar('0')).toUpper();
+            newNote.addressHex = "0x" + QString("%1").arg(g.address, 8, 16, QChar('0')).toUpper();
             newNote.noteText = g.noteText;
+            newNote.diskNoteText.clear();
             newNote.title = g.title;
             newNote.author = "Local";
             newNote.isModified = false;
             newNote.isLocalOnly = true;
+            newNote.hasUnsavedChanges = true;
             m_gameData.notes.push_back(newNote);
             addedCount++;
         }
@@ -837,25 +866,47 @@ void StructureWorkspaceDialog::onDeleteAddressClicked() {
 }
 
 void StructureWorkspaceDialog::selectAddressInUI(uint32_t address, bool navigate) {
+    if (m_lastSyncedAddress != 0 && m_lastSyncedAddress != address) {
+        flushPendingEditorBuffer();
+    }
+
     auto it = std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(), [&](const RaCodeNote& n) { return n.address == address; });
 
     if (it == m_gameData.notes.end())
         return;
 
     m_currentBaseAddress = address;
+    m_lastSyncedAddress = address;
+    m_canonicalNoteText = it->noteText;
     m_addressBar->selectAddressInUI(address);
 
     // Keep m_isSyncing true throughout the entire note and tree population sequence so the original note is preserved untouched
     m_isSyncing = true;
-    m_codeNoteEditor->setPlainText(it->noteText);
+    const bool useUnicode = m_codeNoteEditor && m_codeNoteEditor->isUnicodeTree();
+    if (useUnicode) {
+        QString hdr;
+        auto parsed = CodeNoteHierarchyEngine::parseLinesToTree(m_canonicalNoteText.split(QRegularExpression("[\r\n]+")), hdr);
+        auto merged = CodeNoteHierarchyEngine::mergeTree(parsed);
+        QString preview = CodeNoteHierarchyEngine::rebuildTextFromTree(
+            merged, 0, true, m_codeNoteEditor->isIndentDescriptions(), hdr, {}, 0, DataModels::GlobalSettings::codeNoteSuffix,
+            DataModels::GlobalSettings::codeNoteAutoPopulatePointers,
+            m_manager ? m_manager->getPlatformPointerTypeDescription() : "[32-bit] Pointer", DataModels::GlobalSettings::codeNotePrefix);
+        m_codeNoteEditor->setPlainText(preview.trimmed());
+        m_codeNoteEditor->setReadOnly(true);
+    } else {
+        m_codeNoteEditor->setPlainText(m_canonicalNoteText);
+        m_codeNoteEditor->setReadOnly(false);
+    }
 
     // Populate tree non-destructively without altering or rewriting original user note text
-    populateTreeFromCodeNote(it->noteText);
+    populateTreeFromCodeNote(m_canonicalNoteText);
     m_isSyncing = false;
 
     if (navigate) {
         navigateToAddress(address);
     }
+    updateEditorStatusIndicators();
+    updateHierarchyActionStates();
     updateToolbarButtonStates();
     updateStatusPermanentInfo();
 }
@@ -898,27 +949,20 @@ bool StructureWorkspaceDialog::saveActiveNoteToUserTxt() {
     uint32_t savedCursor = (m_currentViewerSelectedAddress != 0) ? m_currentViewerSelectedAddress : m_memoryViewer->getSelectedAddress();
     int savedScroll = m_memoryViewer->verticalScrollBar()->value();
 
-    // 1. Sync active editor text into active address first
-    QString currentNote = m_codeNoteEditor->toPlainText();
-    auto it = std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(), [&](const RaCodeNote& n) { return n.address == activeAddr; });
-    if (it != m_gameData.notes.end()) {
-        it->noteText = currentNote;
-        it->title = RaStorageService::extractTitleFromNote(currentNote);
-        it->isModified = !it->isLocalOnly;
-    }
+    // 1. Sync active canonical editor text into active address first (never save Unicode Tree preview art)
+    flushPendingEditorBuffer();
 
-    // 2. Persist all local overrides and newly created/cloned notes into User.txt
-    bool anyFailed = false;
+    // 2. Batch all local overrides and newly created/cloned notes into a single atomic User.txt write
+    std::vector<std::pair<uint32_t, QString>> batch;
     for (const auto& note : m_gameData.notes) {
-        if (note.isLocalOnly || note.isModified) {
-            if (!RaStorageService::saveActiveNoteToUserTxt(m_gameData, note.address, note.noteText)) {
-                anyFailed = true;
-            }
+        if (note.isLocalOnly || note.isModified || note.hasUnsavedChanges) {
+            batch.emplace_back(note.address, note.noteText);
         }
     }
 
-    if (!anyFailed) {
+    if (RaStorageService::saveNotesBatchToUserTxt(m_gameData, batch)) {
         populateAddressDropdown(false);
+        updateEditorStatusIndicators();
         updateToolbarButtonStates();
 
         // Restore exact cursor and scroll state in Memory Viewer
@@ -988,6 +1032,11 @@ void StructureWorkspaceDialog::onResetClicked() {
     uint32_t savedCursor = (m_currentViewerSelectedAddress != 0) ? m_currentViewerSelectedAddress : m_memoryViewer->getSelectedAddress();
     int savedScroll = m_memoryViewer->verticalScrollBar()->value();
 
+    m_lastSyncedAddress = 0;
+    m_undoStack.clear();
+    m_redoStack.clear();
+    m_hierarchyWidget->setUndoRedoState(false, false);
+
     loadActiveGameData();
     populateAddressDropdown(false);
     if (currentAddr != 0) {
@@ -1005,6 +1054,31 @@ void StructureWorkspaceDialog::onResetClicked() {
 }
 
 void StructureWorkspaceDialog::updateToolbarButtonStates() { m_addressBar->updateToolbarButtonStates(m_gameData, m_currentBaseAddress); }
+
+void StructureWorkspaceDialog::applyCenterWidthForActiveViewMode() {
+    if (!m_memoryViewer || !m_middleContainer || !m_mainSplitter)
+        return;
+    int reqW = std::max(m_memoryViewer->getContentWidth32Bit(), m_memoryViewer->getContentWidthForMode(m_memoryViewer->getViewMode()));
+    m_middleContainer->setFixedWidth(reqW);
+    static_cast<LockedCenterSplitter*>(m_mainSplitter)->setFixedCenterWidth(reqW);
+
+    QList<int> s = m_mainSplitter->sizes();
+    if (s.size() == 3) {
+        int total = m_mainSplitter->width() - (2 * m_mainSplitter->handleWidth());
+        if (s[2] > 0) {
+            // Keep right edge of Memory Viewer anchored; expand/shrink strictly on the left
+            int new2 = s[2];
+            int new0 = total - reqW - new2;
+            if (new0 < 280) {
+                new2 = std::max(320, new2 - (280 - new0));
+                new0 = std::max(280, total - reqW - new2);
+            }
+            m_mainSplitter->setSizes({new0, reqW, new2});
+        } else {
+            m_mainSplitter->setSizes({std::max(280, total - reqW), reqW, 0});
+        }
+    }
+}
 
 void StructureWorkspaceDialog::onViewModeChanged() {
     QString text = m_viewModeCombo ? m_viewModeCombo->currentText() : "32-bit";
@@ -1029,6 +1103,7 @@ void StructureWorkspaceDialog::onViewModeChanged() {
     if (m_floatDisplayCombo)
         m_floatDisplayCombo->setEnabled(isFloat);
 
+    applyCenterWidthForActiveViewMode();
     showStatusMessage(QString("Memory View switched to %1").arg(text));
 }
 
@@ -1087,16 +1162,16 @@ void StructureWorkspaceDialog::refreshMemorySnapshot() {
             std::vector<Widgets::MemoryViewerWidget::MemoryRegionDescriptor> regions = {
                 {Emulators::EmulatorManager::DolphinManager::MEM1_INGAME_BASE, Emulators::EmulatorManager::DolphinManager::MEM1_SIZE},
                 {Emulators::EmulatorManager::DolphinManager::MEM2_INGAME_BASE, Emulators::EmulatorManager::DolphinManager::MEM2_SIZE}};
-            m_memoryViewer->setMemoryRegions(std::move(dump), regions, isBE);
+            m_memoryViewer->setMemoryRegions(std::move(dump), regions, isBE, true);
         } else if (m_manager->getEmulatorName().contains("GBA", Qt::CaseInsensitive)) {
             std::vector<Widgets::MemoryViewerWidget::MemoryRegionDescriptor> regions = {
                 {Emulators::EmulatorManager::RALibretroGBAManager::GBA_EWRAM_START,
                  Emulators::EmulatorManager::RALibretroGBAManager::GBA_EWRAM_SIZE},
                 {Emulators::EmulatorManager::RALibretroGBAManager::GBA_IWRAM_START,
                  Emulators::EmulatorManager::RALibretroGBAManager::GBA_IWRAM_SIZE}};
-            m_memoryViewer->setMemoryRegions(std::move(dump), regions, isBE);
+            m_memoryViewer->setMemoryRegions(std::move(dump), regions, isBE, true);
         } else {
-            m_memoryViewer->setMemoryData(std::move(dump), start, isBE);
+            m_memoryViewer->setMemoryData(std::move(dump), start, isBE, true);
         }
 
         m_ramStatusLabel->setText(QString("Snapshot active (%1 KB)").arg(size / 1024));
@@ -1151,6 +1226,7 @@ void StructureWorkspaceDialog::onAddressSelectedInViewer(uint32_t address) {
     m_hierarchyWidget->updateDynamicArraySelection(address, m_currentBaseAddress, m_snapshotMemory, rootArr, m_headerComment);
     updateOffsetPreview();
     updateMemoryHighlights();
+    updateHierarchyActionStates();
 }
 
 // Double-clicking in Memory Viewer: If DWORD is a pointer, traverse it; otherwise prompt to add/edit variable
@@ -1317,7 +1393,8 @@ void StructureWorkspaceDialog::onCopySelectedAsCodeNote() {
         for (auto* item : selectedTreeItems) {
             auto pathOpt = m_hierarchyWidget->getPathForTreeItem(item, m_currentBaseAddress, m_snapshotMemory, rootArr);
             if (pathOpt.has_value()) {
-                noteStrings.append(CodeNoteHelper::buildCodeNote(pathOpt->offsets, settings, "", item->text(0), ptrTemplate));
+                QString szTag = m_hierarchyWidget->getNodeSizeTag(item);
+                noteStrings.append(CodeNoteHelper::buildCodeNote(pathOpt->offsets, settings, szTag, item->text(0), ptrTemplate));
             }
         }
         if (!noteStrings.isEmpty()) {
@@ -1351,7 +1428,8 @@ void StructureWorkspaceDialog::onCopyViewerAsCodeNote() {
         if (pathOpt.has_value()) {
             CodeNoteSettings settings = CodeNoteSettings::getFromGlobalSettings();
             QString ptrTemplate = m_manager ? m_manager->getPlatformPointerTypeDescription() : "[32-bit] Pointer";
-            QString note = CodeNoteHelper::buildCodeNote(pathOpt->offsets, settings, "", matchedItem->text(0), ptrTemplate);
+            QString szTag = m_hierarchyWidget->getNodeSizeTag(matchedItem);
+            QString note = CodeNoteHelper::buildCodeNote(pathOpt->offsets, settings, szTag, matchedItem->text(0), ptrTemplate);
             QApplication::clipboard()->setText(note);
             showStatusMessage("Copied code note to clipboard.");
             return;
@@ -1488,6 +1566,14 @@ void StructureWorkspaceDialog::onMemoryViewerContextMenu(uint32_t address, const
     followPtrAct->setProperty("iconPath", ":/icons/follow_pointer.svg");
     followPtrAct->setEnabled(isPointer);
 
+    if (m_memoryViewer->hasRangeSelection() && m_memoryViewer->getRangeEnd() >= m_memoryViewer->getRangeStart()) {
+        uint32_t span = m_memoryViewer->getRangeSpan();
+        uint32_t rStart = m_memoryViewer->getRangeStart();
+        uint32_t rEnd = m_memoryViewer->getRangeEnd();
+        menu.addAction(QString("Define Array (%1 bytes)...").arg(span), this,
+                       [this, rStart, rEnd, span]() { onDefineArrayRequested(rStart, rEnd, span); });
+    }
+
     if (m_memoryViewer->isAddressDocumented(address)) {
         auto* locateAct = menu.addAction(getThemeIcon(":/icons/find.svg"), "Locate in Structure Hierarchy", this,
                                          &StructureWorkspaceDialog::onLocateInHierarchyClicked);
@@ -1495,11 +1581,12 @@ void StructureWorkspaceDialog::onMemoryViewerContextMenu(uint32_t address, const
         locateAct->setShortcut(QKeySequence(Qt::Key_H));
 
         uint32_t base = m_manager ? m_manager->unnormalizeAddress(QString::number(m_currentBaseAddress, 16)) : 0;
-        if (address != base) {
+        if (address != base && !m_memoryViewer->isAddressProjected(address)) {
             menu.addSeparator();
             auto* removeDocAct = menu.addAction(getThemeIcon(":/icons/delete.svg"), "Remove Documentation", this, [this, address]() {
                 uint32_t rootArrSize = 0;
                 bool rootArr = isRootArray(&rootArrSize);
+                pushUndoSnapshot("Remove Documentation", m_currentBaseAddress, m_canonicalNoteText);
                 m_hierarchyWidget->removeDocumentationAtAddress(address, m_currentBaseAddress, m_snapshotMemory, rootArr);
                 QString addrStr = m_manager ? m_manager->formatDisplayAddress(address) : QString::number(address, 16).toUpper();
                 showStatusMessage(QString("Removed documentation at address 0x%1").arg(addrStr));
@@ -1510,17 +1597,23 @@ void StructureWorkspaceDialog::onMemoryViewerContextMenu(uint32_t address, const
 
     menu.addSeparator();
 
+    uint32_t rootArrSizeForCopy = 0;
+    bool rootArrForCopy = isRootArray(&rootArrSizeForCopy);
+    bool hasDirectNodeMatch =
+        (m_hierarchyWidget->findItemForAddress(address, m_currentBaseAddress, m_snapshotMemory, rootArrForCopy) != nullptr);
+    bool canCopyScoped = hasDirectNodeMatch || getPathForViewerAddress(address).has_value();
+
     // Standardized clipboard copy choices consistent with main results view targeting the active memory viewer address
     auto* copyRaAct = menu.addAction(getThemeIcon(":/icons/copy_ra.svg"), "Copy as RetroAchievements Format", this,
                                      &StructureWorkspaceDialog::onCopyViewerAsRaFormat);
     copyRaAct->setProperty("iconPath", ":/icons/copy_ra.svg");
     copyRaAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C));
-    copyRaAct->setEnabled(getPathForViewerAddress(address).has_value());
+    copyRaAct->setEnabled(canCopyScoped);
 
     auto* copyNoteAct =
         menu.addAction(getThemeIcon(":/icons/copy_note.svg"), "Copy Code Note", this, &StructureWorkspaceDialog::onCopyViewerAsCodeNote);
     copyNoteAct->setProperty("iconPath", ":/icons/copy_note.svg");
-    copyNoteAct->setEnabled(getPathForViewerAddress(address).has_value());
+    copyNoteAct->setEnabled(canCopyScoped);
 
     auto* copyAddrAct =
         menu.addAction(getThemeIcon(":/icons/copy.svg"), "Copy Address", this, &StructureWorkspaceDialog::onCopyViewerAddress);
@@ -1547,7 +1640,7 @@ void StructureWorkspaceDialog::onMemoryViewerContextMenu(uint32_t address, const
 
                 RaCodeNote newNote;
                 newNote.address = newAddr;
-                newNote.addressHex = QString("0x%1").arg(newAddr, 8, 16, QChar('0')).toUpper();
+                newNote.addressHex = "0x" + QString("%1").arg(newAddr, 8, 16, QChar('0')).toUpper();
                 newNote.noteText = initialNote;
                 newNote.title = RaStorageService::extractTitleFromNote(initialNote);
                 newNote.author = "Local";
@@ -1571,6 +1664,12 @@ void StructureWorkspaceDialog::onDefineArrayRequested(uint32_t startAddress, uin
     Q_UNUSED(endAddress);
     if (byteCount == 0)
         return;
+
+    auto mode = m_memoryViewer->getViewMode();
+    int defaultElemSize = (mode == Widgets::MemoryViewerWidget::ViewMode::Mode8Bit)
+                              ? 1
+                              : ((mode == Widgets::MemoryViewerWidget::ViewMode::Mode16Bit) ? 2 : 4);
+    int defaultStride = (byteCount >= static_cast<uint32_t>(defaultElemSize)) ? defaultElemSize : 0;
 
     // Locate the pointer node whose dereferenced target address matches the start of the array range
     QTreeWidgetItem* targetNode = nullptr;
@@ -1601,10 +1700,6 @@ void StructureWorkspaceDialog::onDefineArrayRequested(uint32_t startAddress, uin
         }
     }
 
-    QString startStr = m_manager ? m_manager->formatDisplayAddress(startAddress) : QString::number(startAddress, 16).toUpper();
-    QString endStr = m_manager ? m_manager->formatDisplayAddress(startAddress + byteCount - 1)
-                               : QString::number(startAddress + byteCount - 1, 16).toUpper();
-
     if (targetNode) {
         if (m_hierarchyWidget->isTemplateInheritedItem(targetNode)) {
             if (auto* srcTmpl = m_hierarchyWidget->getTemplateSourceItem(targetNode)) {
@@ -1614,12 +1709,28 @@ void StructureWorkspaceDialog::onDefineArrayRequested(uint32_t startAddress, uin
             targetNode = consumedTmpl;
         }
 
-        // Standardized array formatting: ++0x78=[128 bytes] Pointer to Array
-        QString arrayFormatText = QString("[%1 bytes] Pointer to Array").arg(byteCount);
+        int32_t curOff = targetNode->data(2, Qt::UserRole).isValid() ? targetNode->data(2, Qt::UserRole).toInt()
+                                                                     : targetNode->data(1, Qt::UserRole).toInt();
+        QString curName = targetNode->text(0).trimmed();
+        if (curName.startsWith("Pointer to ", Qt::CaseInsensitive))
+            curName = curName.mid(11).trimmed();
+        if (curName.isEmpty() || curName.compare("Pointer", Qt::CaseInsensitive) == 0)
+            curName = "Array";
+
+        DefineArrayDialog dialog(DefineArrayDialog::Mode::UpgradePointer, curName, curOff, startAddress, byteCount, defaultStride,
+                                 curName, this);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+
+        pushUndoSnapshot("Upgrade Pointer to Array", m_currentBaseAddress, m_canonicalNoteText);
+
+        // Standardized array formatting: ++0x78=[NxM bytes] Pointer to Name
+        QString arrayFormatText = dialog.getFullDescription();
+        uint32_t finalTotalBytes = dialog.getTotalBytes();
 
         m_hierarchyWidget->updateNodeDescription(targetNode, arrayFormatText);
-        targetNode->setData(0, Qt::UserRole + 5, byteCount); // Array size in bytes
-        targetNode->setData(0, Qt::UserRole + 6, true);      // Array scope flag
+        targetNode->setData(0, Qt::UserRole + 5, finalTotalBytes); // Array size in bytes
+        targetNode->setData(0, Qt::UserRole + 6, true);            // Array scope flag
         m_memoryViewer->clearRangeSelection();
 
         uint32_t rootArrSize = 0;
@@ -1629,14 +1740,79 @@ void StructureWorkspaceDialog::onDefineArrayRequested(uint32_t startAddress, uin
         syncTreeToCodeNoteText();
         updateMemoryHighlights();
 
-        showStatusMessage(QString("Defined array: [0x%1 - 0x%2] (%3 bytes)").arg(startStr, endStr, QString::number(byteCount)));
+        showStatusMessage(QString("Upgraded pointer to %1").arg(arrayFormatText));
     } else {
         auto match = findBestScopeForAddress(startAddress);
         if (match.isValid) {
-            // If defined at the base of the dissected structure itself
-            QString arrayFormatText = QString("[%1 bytes] Array").arg(byteCount);
             auto* scopeNode = static_cast<QTreeWidgetItem*>(match.scopeIdentifier);
-            m_hierarchyWidget->insertNodeInScope(scopeNode, match.offset, arrayFormatText, match.isArrayScope);
+            QString scopeLabel = scopeNode ? scopeNode->text(0) : "Root";
+
+            DefineArrayDialog dialog(DefineArrayDialog::Mode::InsertInScope, scopeLabel, match.offset, startAddress, byteCount,
+                                     defaultStride, "Array", this);
+            if (dialog.exec() != QDialog::Accepted)
+                return;
+
+            pushUndoSnapshot("Define Array", m_currentBaseAddress, m_canonicalNoteText);
+
+            QString arrayFormatText = dialog.getFullDescription();
+            int32_t chosenOff = dialog.getOffset();
+            uint32_t finalTotalBytes = dialog.getTotalBytes();
+            bool isPtrArr = dialog.isPointerToArray();
+
+            QTreeWidgetItem* targetParent = scopeNode;
+            if (targetParent) {
+                if (m_hierarchyWidget->isTemplateInheritedItem(targetParent)) {
+                    if (auto* srcTmpl = m_hierarchyWidget->getTemplateSourceItem(targetParent))
+                        targetParent = srcTmpl;
+                } else if (auto* consumedTmpl = m_hierarchyWidget->getConsumedTemplateItem(targetParent)) {
+                    targetParent = consumedTmpl;
+                }
+            }
+
+            // Preserve an existing non-inline-array node at the chosen offset as element +0x00 inside a new inline array
+            QTreeWidgetItem* existingAtOff = nullptr;
+            int childCount = targetParent ? targetParent->childCount() : m_hierarchyWidget->treeWidget()->topLevelItemCount();
+            for (int i = 0; i < childCount; ++i) {
+                QTreeWidgetItem* ch = targetParent ? targetParent->child(i) : m_hierarchyWidget->treeWidget()->topLevelItem(i);
+                if (m_hierarchyWidget->isTemplateInheritedItem(ch))
+                    continue;
+                int32_t chOff = ch->data(2, Qt::UserRole).isValid() ? ch->data(2, Qt::UserRole).toInt()
+                                                                    : ch->data(1, Qt::UserRole).toInt();
+                if (chOff == chosenOff) {
+                    existingAtOff = ch;
+                    break;
+                }
+            }
+
+            if (existingAtOff && !isPtrArr && !m_hierarchyWidget->isInlineArrayItem(existingAtOff)) {
+                QTreeWidgetItem* existingMeta = m_hierarchyWidget->getTwinItem(existingAtOff);
+                QString existingSize = existingMeta ? existingMeta->text(StructureHierarchyWidget::META_COL_SIZE) : "";
+                QString existingFull = existingSize.isEmpty() ? existingAtOff->text(0)
+                                                              : QString("[%1] %2").arg(existingSize, existingAtOff->text(0));
+                QStringList existingNotes = existingAtOff->data(0, Qt::UserRole + 2).toStringList();
+
+                delete existingAtOff;
+                if (existingMeta)
+                    delete existingMeta;
+
+                m_hierarchyWidget->insertNodeInScope(targetParent, chosenOff, arrayFormatText, match.isArrayScope);
+                if (QTreeWidgetItem* newArrItem = m_hierarchyWidget->currentItem()) {
+                    newArrItem->setData(0, Qt::UserRole + 5, finalTotalBytes);
+                    newArrItem->setData(0, Qt::UserRole + 6, true);
+                    m_hierarchyWidget->insertNodeInScope(newArrItem, 0, existingFull, false);
+                    if (QTreeWidgetItem* nestedItem = m_hierarchyWidget->currentItem(); nestedItem && !existingNotes.isEmpty()) {
+                        nestedItem->setData(0, Qt::UserRole + 2, existingNotes);
+                        nestedItem->setToolTip(0, existingNotes.join("\n"));
+                    }
+                }
+            } else {
+                m_hierarchyWidget->insertNodeInScope(targetParent, chosenOff, arrayFormatText, match.isArrayScope);
+                if (QTreeWidgetItem* newArrItem = m_hierarchyWidget->currentItem()) {
+                    newArrItem->setData(0, Qt::UserRole + 5, finalTotalBytes);
+                    newArrItem->setData(0, Qt::UserRole + 6, true);
+                }
+            }
+
             m_memoryViewer->clearRangeSelection();
 
             uint32_t rootArrSize = 0;
@@ -1646,37 +1822,37 @@ void StructureWorkspaceDialog::onDefineArrayRequested(uint32_t startAddress, uin
             syncTreeToCodeNoteText();
             updateMemoryHighlights();
 
-            showStatusMessage(QString("Defined array: [0x%1 - 0x%2] (%3 bytes)").arg(startStr, endStr, QString::number(byteCount)));
+            showStatusMessage(QString("Defined array: %1").arg(arrayFormatText));
         } else {
             // If range is outside known scopes, offer to create a new Root Array Structure at this address
             QString displayAddrStr =
                 m_manager ? m_manager->formatDisplayAddress(startAddress) : QString::number(startAddress, 16).toUpper();
-            auto reply = QMessageBox::question(this, "Create Array Structure",
-                                               QString("Selected range is outside known structure scopes.\n\nWould you like to create a "
-                                                       "new Root Array Structure at 0x%1 (%2 bytes)?")
-                                                   .arg(displayAddrStr)
-                                                   .arg(byteCount),
-                                               QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+            uint32_t normalizedAddr = m_manager ? m_manager->unnormalizeAddress(displayAddrStr) : startAddress;
 
-            if (reply == QMessageBox::Yes) {
-                uint32_t normalizedAddr = m_manager ? m_manager->unnormalizeAddress(displayAddrStr) : startAddress;
-                QString initialNote = QString("[%1 bytes] Array").arg(byteCount);
+            DefineArrayDialog dialog(DefineArrayDialog::Mode::CreateRoot, "", 0, normalizedAddr, byteCount, defaultStride, "Array", this);
+            if (dialog.exec() != QDialog::Accepted)
+                return;
 
-                RaCodeNote newNote;
-                newNote.address = normalizedAddr;
-                newNote.addressHex = QString("0x%1").arg(normalizedAddr, 8, 16, QChar('0')).toUpper();
-                newNote.noteText = initialNote;
-                newNote.title = RaStorageService::extractTitleFromNote(initialNote);
-                newNote.author = "Local";
-                newNote.isModified = false;
-                newNote.isLocalOnly = true;
+            uint32_t chosenAddr = dialog.getRootAddress();
+            QString initialNote = dialog.getFullDescription();
 
-                m_gameData.notes.push_back(newNote);
-                populateAddressDropdown();
-                selectAddressInUI(normalizedAddr);
+            RaCodeNote newNote;
+            newNote.address = chosenAddr;
+            newNote.addressHex = "0x" + QString("%1").arg(chosenAddr, 8, 16, QChar('0')).toUpper();
+            newNote.noteText = initialNote;
+            newNote.diskNoteText.clear();
+            newNote.title = RaStorageService::extractTitleFromNote(initialNote);
+            newNote.author = "Local";
+            newNote.isModified = false;
+            newNote.isLocalOnly = true;
+            newNote.hasUnsavedChanges = true;
 
-                showStatusMessage(QString("Created Root Array Structure at 0x%1 (%2 bytes)").arg(displayAddrStr).arg(byteCount));
-            }
+            m_gameData.notes.push_back(newNote);
+            populateAddressDropdown();
+            selectAddressInUI(chosenAddr);
+            m_memoryViewer->clearRangeSelection();
+
+            showStatusMessage(QString("Created Root Array Structure at 0x%1: %2").arg(displayAddrStr, initialNote));
         }
     }
 }
@@ -1784,8 +1960,12 @@ void StructureWorkspaceDialog::onTreeSelectionChanged() {
             m_hierarchyWidget->clearDynamicArraySelection();
         }
     }
+    uint32_t rootArrSize = 0;
+    bool rootArr = isRootArray(&rootArrSize);
+    m_hierarchyWidget->recalculateTreeAddresses(m_currentBaseAddress, m_snapshotMemory, rootArr);
     updateOffsetPreview();
     updateMemoryHighlights();
+    updateHierarchyActionStates();
     // Selection change only updates highlights and preview without moving the viewport
 }
 
@@ -1795,10 +1975,13 @@ void StructureWorkspaceDialog::updateMemoryHighlights() {
 
     std::unordered_map<uint32_t, Widgets::MemoryViewerWidget::HighlightInfo> highlights;
     std::vector<Widgets::MemoryViewerWidget::DefinedArrayInfo> definedArrays;
+    std::vector<uint32_t> vtableSlotAddrs;
 
     // Add root array highlight to Memory Viewer if the dissected note declares an array
     uint32_t rootArrSize = 0;
+    uint32_t rootArrStride = 0;
     bool rootArr = isRootArray(&rootArrSize);
+    CodeNoteHierarchyEngine::parseArrayDimensionsFromText(m_headerComment, rootArrSize, rootArrStride);
     if (rootArr && rootArrSize > 0 && m_currentBaseAddress != 0) {
         uint32_t base = m_manager->unnormalizeAddress(QString::number(m_currentBaseAddress, 16));
         if (base != 0) {
@@ -1806,6 +1989,7 @@ void StructureWorkspaceDialog::updateMemoryHighlights() {
             arrInfo.name = m_headerComment.isEmpty() ? QString("[%1 bytes] Array").arg(rootArrSize) : m_headerComment.trimmed();
             arrInfo.startAddress = base;
             arrInfo.size = rootArrSize;
+            arrInfo.stride = rootArrStride;
             arrInfo.endAddress = base + rootArrSize - 1;
             definedArrays.push_back(arrInfo);
         }
@@ -1861,8 +2045,8 @@ void StructureWorkspaceDialog::updateMemoryHighlights() {
 
             uint32_t rootPtrArrSize = 0;
             bool rootPtrIsPtr = false;
-            if (parseHeaderArrayByteSize(m_headerComment, m_codeNoteEditor, &rootPtrArrSize, &rootPtrIsPtr) && rootPtrIsPtr &&
-                rootPtrArrSize > 0) {
+            if (parseHeaderArrayByteSize(m_headerComment, m_codeNoteEditor, &rootPtrArrSize, &rootPtrIsPtr, m_canonicalNoteText) &&
+                rootPtrIsPtr && rootPtrArrSize > 0) {
                 auto targetOpt = StructureAnalyzer::readMemoryDword(base, m_manager, m_snapshotMemory);
                 if (targetOpt.has_value() && m_manager->isValidPointerTarget(targetOpt.value())) {
                     uint32_t targetBase = m_manager->unnormalizeAddress(QString::number(targetOpt.value(), 16));
@@ -1871,8 +2055,17 @@ void StructureWorkspaceDialog::updateMemoryHighlights() {
                         arrInfo.name = headerText;
                         arrInfo.startAddress = targetBase;
                         arrInfo.size = rootPtrArrSize;
+                        arrInfo.stride = rootArrStride;
                         arrInfo.endAddress = targetBase + rootPtrArrSize - 1;
                         definedArrays.push_back(arrInfo);
+                    }
+                }
+            } else if (m_hierarchyWidget->treeWidget()->topLevelItemCount() > 0) {
+                auto targetOpt = StructureAnalyzer::readMemoryDword(base, m_manager, m_snapshotMemory);
+                if (targetOpt.has_value() && m_manager->isValidPointerTarget(targetOpt.value())) {
+                    uint32_t targetBase = m_manager->unnormalizeAddress(QString::number(targetOpt.value(), 16));
+                    if (targetBase != 0) {
+                        vtableSlotAddrs.push_back(targetBase);
                     }
                 }
             }
@@ -1927,16 +2120,18 @@ void StructureWorkspaceDialog::updateMemoryHighlights() {
         }
     }
 
-    m_hierarchyWidget->gatherHighlights(highlights, definedArrays, m_currentBaseAddress, rootArr, m_snapshotMemory, m_headerComment);
+    m_hierarchyWidget->gatherHighlights(highlights, definedArrays, vtableSlotAddrs, m_currentBaseAddress, rootArr, m_snapshotMemory,
+                                        m_headerComment);
 
     m_memoryViewer->setHighlightedAddresses(highlights);
     m_memoryViewer->setDefinedArrays(definedArrays);
+    m_memoryViewer->setVTableSlotAddresses(std::move(vtableSlotAddrs));
 }
 
 bool StructureWorkspaceDialog::isRootArray(uint32_t* outSize) const {
     bool isPtr = false;
     uint32_t parsedSize = 0;
-    if (parseHeaderArrayByteSize(m_headerComment, m_codeNoteEditor, &parsedSize, &isPtr) && !isPtr) {
+    if (parseHeaderArrayByteSize(m_headerComment, m_codeNoteEditor, &parsedSize, &isPtr, m_canonicalNoteText) && !isPtr) {
         if (outSize) {
             *outSize = parsedSize;
         }
@@ -1952,7 +2147,8 @@ ScopeMatch StructureWorkspaceDialog::findBestScopeForAddress(uint32_t selectedAd
     if (!rootArr) {
         uint32_t ptrArrSize = 0;
         bool isPtr = false;
-        if (parseHeaderArrayByteSize(m_headerComment, m_codeNoteEditor, &ptrArrSize, &isPtr) && isPtr && ptrArrSize > 0) {
+        if (parseHeaderArrayByteSize(m_headerComment, m_codeNoteEditor, &ptrArrSize, &isPtr, m_canonicalNoteText) && isPtr &&
+            ptrArrSize > 0) {
             rootArrSize = ptrArrSize;
             rootPtrIsArray = true;
         }
@@ -1962,8 +2158,17 @@ ScopeMatch StructureWorkspaceDialog::findBestScopeForAddress(uint32_t selectedAd
     m_hierarchyWidget->collectScopes(candidateScopes, m_currentBaseAddress, m_snapshotMemory, rootArr);
     m_hierarchyWidget->collectDynamicArrayScopes(candidateScopes, m_currentBaseAddress, m_snapshotMemory, rootArr);
 
+    void* preferredScope = nullptr;
+    if (QTreeWidgetItem* sel = m_hierarchyWidget->currentItem()) {
+        if (m_hierarchyWidget->isPointerItem(sel) || m_hierarchyWidget->isInlineArrayItem(sel) || m_hierarchyWidget->isArrayItem(sel)) {
+            preferredScope = sel;
+        } else if (sel->parent()) {
+            preferredScope = sel->parent();
+        }
+    }
+
     return StructureAnalyzer::findBestScopeForAddress(selectedAddr, m_currentBaseAddress, candidateScopes, m_manager, m_snapshotMemory,
-                                                      rootArr, rootArrSize, rootPtrIsArray);
+                                                      rootArr, rootArrSize, rootPtrIsArray, preferredScope);
 }
 
 void StructureWorkspaceDialog::updateOffsetPreview() {
@@ -1998,22 +2203,26 @@ void StructureWorkspaceDialog::onAddVariableClicked() {
         existingItem = m_hierarchyWidget->findItemForAddress(m_currentViewerSelectedAddress, m_currentBaseAddress, m_snapshotMemory, rootArr);
     }
 
-    if (existingItem && !m_hierarchyWidget->isPointerItem(existingItem)) {
+    if (existingItem && !m_hierarchyWidget->isPointerItem(existingItem) && !m_hierarchyWidget->isInlineArrayItem(existingItem)) {
         QTreeWidgetItem* meta = m_hierarchyWidget->getTwinItem(existingItem);
         QString existingType = meta ? meta->text(StructureHierarchyWidget::META_COL_SIZE).trimmed() : "";
         if (existingType.isEmpty()) {
             existingType = "32-bit";
         }
         QString existingName = existingItem->text(0).trimmed();
+        QString scopeDisplay = existingItem->parent() ? existingItem->parent()->text(0) : "Root";
+        int32_t existingOff = existingItem->data(2, Qt::UserRole).isValid() ? existingItem->data(2, Qt::UserRole).toInt()
+                                                                             : existingItem->data(1, Qt::UserRole).toInt();
 
-        AddVariableDialog dialog(existingType, existingName, this);
-        dialog.setWindowTitle("Edit Variable");
+        AddVariableDialog dialog(existingType, existingName, scopeDisplay, existingOff, true, this);
         if (dialog.exec() != QDialog::Accepted)
             return;
 
         QString desc = dialog.getFullDescription();
         if (desc.trimmed().isEmpty())
             return;
+
+        pushUndoSnapshot("Edit Variable", m_currentBaseAddress, m_canonicalNoteText);
 
         m_hierarchyWidget->updateNodeDescription(existingItem, desc.trimmed());
         m_hierarchyWidget->applyArrayTemplates(m_headerComment);
@@ -2056,7 +2265,9 @@ void StructureWorkspaceDialog::onAddVariableClicked() {
         }
     }
 
-    AddVariableDialog dialog(defaultType, "Variable", this);
+    auto* scopeNode = static_cast<QTreeWidgetItem*>(match.scopeIdentifier);
+    QString scopeDisplay = scopeNode ? scopeNode->text(0) : "Root";
+    AddVariableDialog dialog(defaultType, "Variable", scopeDisplay, match.offset, false, this);
     if (dialog.exec() != QDialog::Accepted)
         return;
 
@@ -2064,16 +2275,18 @@ void StructureWorkspaceDialog::onAddVariableClicked() {
     if (desc.trimmed().isEmpty())
         return;
 
-    auto* scopeNode = static_cast<QTreeWidgetItem*>(match.scopeIdentifier);
-    m_hierarchyWidget->insertNodeInScope(scopeNode, match.offset, desc.trimmed(), match.isArrayScope);
+    int32_t finalOffset = dialog.hasCustomOffset() ? dialog.getOffset() : match.offset;
+    pushUndoSnapshot("Add Variable", m_currentBaseAddress, m_canonicalNoteText);
+
+    m_hierarchyWidget->insertNodeInScope(scopeNode, finalOffset, desc.trimmed(), match.isArrayScope);
 
     m_hierarchyWidget->applyArrayTemplates(m_headerComment);
     m_hierarchyWidget->recalculateTreeAddresses(m_currentBaseAddress, m_snapshotMemory, rootArr);
     syncTreeToCodeNoteText();
     updateMemoryHighlights();
 
-    QString offsetHex = QString("%1").arg(std::abs(match.offset), 2, 16, QChar('0')).toUpper();
-    QString prefix = match.isArrayScope ? "|" : ((match.offset < 0) ? "-" : "+");
+    QString offsetHex = QString("%1").arg(std::abs(finalOffset), 2, 16, QChar('0')).toUpper();
+    QString prefix = match.isArrayScope ? "|" : ((finalOffset < 0) ? "-" : "+");
     showStatusMessage(QString("Variable added: %1 at offset %2%3").arg(desc.trimmed(), prefix, "0x" + offsetHex));
 }
 
@@ -2087,10 +2300,16 @@ void StructureWorkspaceDialog::onAddPointerClicked() {
     uint32_t rootArrSize = 0;
     bool rootArr = isRootArray(&rootArrSize);
 
-    // Check if this address or current item represents an existing documented pointer
+    // Check if this address corresponds to an existing documented pointer (never hijack an unrelated selected tree node)
     QTreeWidgetItem* existingItem = m_hierarchyWidget->findItemForAddress(alignedAddr, m_currentBaseAddress, m_snapshotMemory, rootArr);
-    if (!existingItem && m_hierarchyWidget->currentItem() && m_hierarchyWidget->isPointerItem(m_hierarchyWidget->currentItem())) {
-        existingItem = m_hierarchyWidget->currentItem();
+    if (!existingItem) {
+        QTreeWidgetItem* cur = m_hierarchyWidget->currentItem();
+        if (cur && m_hierarchyWidget->isPointerItem(cur) && !m_hierarchyWidget->isTemplateInheritedItem(cur)) {
+            uint32_t curAddr = m_hierarchyWidget->resolveNodeAddress(cur, m_currentBaseAddress, m_snapshotMemory, rootArr);
+            if (curAddr == alignedAddr) {
+                existingItem = cur;
+            }
+        }
     }
 
     uint32_t dwordVal = 0;
@@ -2122,14 +2341,19 @@ void StructureWorkspaceDialog::onAddPointerClicked() {
             currentName = "Pointer";
         }
 
-        AddPointerDialog dialog(currentName, this);
-        dialog.setWindowTitle("Edit Pointer");
+        QString scopeDisplay = existingItem->parent() ? existingItem->parent()->text(0) : "Root";
+        int32_t existingOff = existingItem->data(2, Qt::UserRole).isValid() ? existingItem->data(2, Qt::UserRole).toInt()
+                                                                             : existingItem->data(1, Qt::UserRole).toInt();
+
+        AddPointerDialog dialog(currentName, scopeDisplay, existingOff, true, this);
         if (dialog.exec() != QDialog::Accepted)
             return;
 
         QString ptrDesc = dialog.getFullDescription(defaultPtrDesc);
         if (ptrDesc.trimmed().isEmpty())
             return;
+
+        pushUndoSnapshot("Edit Pointer", m_currentBaseAddress, m_canonicalNoteText);
 
         m_hierarchyWidget->updateNodeDescription(existingItem, ptrDesc.trimmed());
         m_hierarchyWidget->applyArrayTemplates(m_headerComment);
@@ -2147,8 +2371,10 @@ void StructureWorkspaceDialog::onAddPointerClicked() {
         return;
     }
 
+    auto* scopeNode = static_cast<QTreeWidgetItem*>(match.scopeIdentifier);
+    QString scopeDisplay = scopeNode ? scopeNode->text(0) : "Root";
     QString initialPtrName = (existingItem && !existingItem->text(0).trimmed().isEmpty()) ? existingItem->text(0).trimmed() : "Pointer";
-    AddPointerDialog dialog(initialPtrName, this);
+    AddPointerDialog dialog(initialPtrName, scopeDisplay, match.offset, false, this);
     if (dialog.exec() != QDialog::Accepted)
         return;
 
@@ -2156,16 +2382,18 @@ void StructureWorkspaceDialog::onAddPointerClicked() {
     if (ptrDesc.trimmed().isEmpty())
         return;
 
-    auto* scopeNode = static_cast<QTreeWidgetItem*>(match.scopeIdentifier);
-    m_hierarchyWidget->insertNodeInScope(scopeNode, match.offset, ptrDesc.trimmed(), match.isArrayScope);
+    int32_t finalOffset = dialog.hasCustomOffset() ? dialog.getOffset() : match.offset;
+    pushUndoSnapshot("Add Pointer", m_currentBaseAddress, m_canonicalNoteText);
+
+    m_hierarchyWidget->insertNodeInScope(scopeNode, finalOffset, ptrDesc.trimmed(), match.isArrayScope);
 
     m_hierarchyWidget->applyArrayTemplates(m_headerComment);
     m_hierarchyWidget->recalculateTreeAddresses(m_currentBaseAddress, m_snapshotMemory, rootArr);
     syncTreeToCodeNoteText();
     updateMemoryHighlights();
 
-    QString offsetHex = QString("%1").arg(std::abs(match.offset), 2, 16, QChar('0')).toUpper();
-    QString prefix = match.isArrayScope ? "|" : ((match.offset < 0) ? "-" : "+");
+    QString offsetHex = QString("%1").arg(std::abs(finalOffset), 2, 16, QChar('0')).toUpper();
+    QString prefix = match.isArrayScope ? "|" : ((finalOffset < 0) ? "-" : "+");
 
     // Directly navigate into the new pointer's target in RAM
     if (valOpt.has_value() && m_manager &&
@@ -2208,6 +2436,7 @@ void StructureWorkspaceDialog::onManageDescriptionsClicked() {
 
     EditValueDescriptionsDialog dialog(targetItem->text(0), initialNotes, this);
     if (dialog.exec() == QDialog::Accepted) {
+        pushUndoSnapshot("Edit Value Descriptions", m_currentBaseAddress, m_canonicalNoteText);
         QStringList updatedDescriptions = dialog.getDescriptions();
         targetItem->setData(0, Qt::UserRole + 2, updatedDescriptions);
         targetItem->setToolTip(0, updatedDescriptions.join("\n"));
@@ -2280,6 +2509,8 @@ void StructureWorkspaceDialog::onRemoveNodeClicked() {
         return;
     }
 
+    pushUndoSnapshot("Remove Node(s)", m_currentBaseAddress, m_canonicalNoteText);
+
     int countDeleted = itemsToDelete.size();
     for (auto* item : itemsToDelete) {
         QTreeWidgetItem* meta = m_hierarchyWidget->getTwinItem(item);
@@ -2296,11 +2527,17 @@ void StructureWorkspaceDialog::onRemoveNodeClicked() {
     updateOffsetPreview();
     syncTreeToCodeNoteText();
     updateMemoryHighlights();
+    updateHierarchyActionStates();
 
     showStatusMessage(QString("Removed %1 node(s) from structure hierarchy").arg(countDeleted));
 }
 
 void StructureWorkspaceDialog::onTreeDataChanged() {
+    if (m_hasPendingUndoSnapshot) {
+        pushUndoSnapshot(m_pendingMutationLabel, m_pendingUndoSnapshot.address, m_pendingUndoSnapshot.noteText);
+        m_hasPendingUndoSnapshot = false;
+    }
+
     uint32_t rootArrSize = 0;
     bool rootArr = isRootArray(&rootArrSize);
     m_hierarchyWidget->applyArrayTemplates(m_headerComment);
@@ -2308,6 +2545,7 @@ void StructureWorkspaceDialog::onTreeDataChanged() {
     updateOffsetPreview();
     syncTreeToCodeNoteText();
     updateMemoryHighlights();
+    updateHierarchyActionStates();
 }
 
 void StructureWorkspaceDialog::onToggleCodeNotePanelClicked() {
@@ -2360,14 +2598,161 @@ void StructureWorkspaceDialog::onSplitterMoved(int, int index) {
     }
 }
 
-void StructureWorkspaceDialog::onHierarchyStyleChanged() {}
+void StructureWorkspaceDialog::pushUndoSnapshot(const QString& label, uint32_t address, const QString& beforeNoteText) {
+    if (address == 0)
+        return;
+    if (!m_undoStack.empty() && m_undoStack.back().address == address && m_undoStack.back().noteText == beforeNoteText)
+        return;
+    m_redoStack.clear();
+    m_undoStack.push_back({address, beforeNoteText, label});
+    if (m_undoStack.size() > MAX_UNDO_HISTORY) {
+        m_undoStack.erase(m_undoStack.begin());
+    }
+    m_hierarchyWidget->setUndoRedoState(!m_undoStack.empty(), !m_redoStack.empty());
+}
+
+void StructureWorkspaceDialog::onUndoRequested() {
+    if (m_undoStack.empty())
+        return;
+    NoteUndoSnapshot target = m_undoStack.back();
+    m_undoStack.pop_back();
+
+    QString curText = (target.address == m_currentBaseAddress) ? m_canonicalNoteText : QString();
+    if (target.address != m_currentBaseAddress) {
+        auto it =
+            std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(), [&](const RaCodeNote& n) { return n.address == target.address; });
+        if (it != m_gameData.notes.end())
+            curText = it->noteText;
+    }
+    m_redoStack.push_back({target.address, curText, target.label});
+    m_hierarchyWidget->setUndoRedoState(!m_undoStack.empty(), !m_redoStack.empty());
+
+    updateNoteFromCanonicalText(target.address, target.noteText);
+    selectAddressInUI(target.address, false);
+    showStatusMessage(QString("Undo: %1").arg(target.label.isEmpty() ? "Action" : target.label));
+}
+
+void StructureWorkspaceDialog::onRedoRequested() {
+    if (m_redoStack.empty())
+        return;
+    NoteUndoSnapshot target = m_redoStack.back();
+    m_redoStack.pop_back();
+
+    QString curText = (target.address == m_currentBaseAddress) ? m_canonicalNoteText : QString();
+    if (target.address != m_currentBaseAddress) {
+        auto it =
+            std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(), [&](const RaCodeNote& n) { return n.address == target.address; });
+        if (it != m_gameData.notes.end())
+            curText = it->noteText;
+    }
+    m_undoStack.push_back({target.address, curText, target.label});
+    m_hierarchyWidget->setUndoRedoState(!m_undoStack.empty(), !m_redoStack.empty());
+
+    updateNoteFromCanonicalText(target.address, target.noteText);
+    selectAddressInUI(target.address, false);
+    showStatusMessage(QString("Redo: %1").arg(target.label.isEmpty() ? "Action" : target.label));
+}
+
+void StructureWorkspaceDialog::updateNoteFromCanonicalText(uint32_t address, const QString& newNoteText) {
+    if (address == 0)
+        return;
+    auto it = std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(), [&](const RaCodeNote& n) { return n.address == address; });
+    if (it != m_gameData.notes.end()) {
+        it->noteText = newNoteText;
+        it->title = RaStorageService::extractTitleFromNote(newNoteText);
+        it->hasUnsavedChanges = (it->noteText != it->diskNoteText) || (it->isLocalOnly && it->diskNoteText.isEmpty());
+        it->isModified = !it->isLocalOnly && (it->hasUnsavedChanges || (!it->diskNoteText.isEmpty() && it->diskNoteText != it->noteText));
+    }
+    if (address == m_currentBaseAddress) {
+        m_canonicalNoteText = newNoteText;
+    }
+}
+
+void StructureWorkspaceDialog::flushPendingEditorBuffer() {
+    if (m_lastSyncedAddress == 0 || !m_codeNoteEditor || m_codeNoteEditor->isUnicodeTree())
+        return;
+    QString rawText = m_codeNoteEditor->toPlainText();
+    if (rawText != m_canonicalNoteText) {
+        updateNoteFromCanonicalText(m_lastSyncedAddress, rawText);
+    }
+}
+
+void StructureWorkspaceDialog::onCodeNoteTextEdited() {
+    if (m_isSyncing || !m_codeNoteEditor || m_codeNoteEditor->isUnicodeTree() || m_currentBaseAddress == 0)
+        return;
+    QString text = m_codeNoteEditor->toPlainText();
+    updateNoteFromCanonicalText(m_currentBaseAddress, text);
+    updateEditorStatusIndicators();
+}
+
+void StructureWorkspaceDialog::updateEditorStatusIndicators() {
+    if (!m_codeNoteEditor)
+        return;
+    bool unsaved = false;
+    auto it = std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(),
+                           [&](const RaCodeNote& n) { return n.address == m_currentBaseAddress; });
+    if (it != m_gameData.notes.end()) {
+        unsaved = it->hasUnsavedChanges;
+    }
+    m_codeNoteEditor->setStatusIndicators(m_codeNoteEditor->toPlainText().length(), unsaved, m_codeNoteEditor->isUnicodeTree());
+}
+
+void StructureWorkspaceDialog::updateHierarchyActionStates() {
+    if (!m_hierarchyWidget)
+        return;
+    bool hasEntry = (m_currentBaseAddress != 0);
+    bool hasViewerAddr = (m_currentViewerSelectedAddress != 0 && m_memoryViewer && m_memoryViewer->hasData());
+    m_hierarchyWidget->updateActionButtonStates(hasEntry, hasViewerAddr);
+}
+
+void StructureWorkspaceDialog::onHierarchyStyleChanged() {
+    if (m_isSyncing || !m_codeNoteEditor)
+        return;
+
+    const bool useUnicode = m_codeNoteEditor->isUnicodeTree();
+    const bool indentDesc = m_codeNoteEditor->isIndentDescriptions();
+
+    m_isSyncing = true;
+    if (useUnicode) {
+        QString hdr;
+        auto parsed = CodeNoteHierarchyEngine::parseLinesToTree(m_canonicalNoteText.split(QRegularExpression("[\r\n]+")), hdr);
+        auto merged = CodeNoteHierarchyEngine::mergeTree(parsed);
+        QString preview = CodeNoteHierarchyEngine::rebuildTextFromTree(
+            merged, 0, true, indentDesc, hdr, {}, 0, DataModels::GlobalSettings::codeNoteSuffix,
+            DataModels::GlobalSettings::codeNoteAutoPopulatePointers,
+            m_manager ? m_manager->getPlatformPointerTypeDescription() : "[32-bit] Pointer", DataModels::GlobalSettings::codeNotePrefix);
+        m_codeNoteEditor->setPlainText(preview.trimmed());
+        m_codeNoteEditor->setReadOnly(true);
+    } else {
+        m_codeNoteEditor->setReadOnly(false);
+        if (!m_canonicalNoteText.trimmed().isEmpty() && m_currentBaseAddress != 0) {
+            QString hdr;
+            auto parsed = CodeNoteHierarchyEngine::parseLinesToTree(m_canonicalNoteText.split(QRegularExpression("[\r\n]+")), hdr);
+            auto merged = CodeNoteHierarchyEngine::mergeTree(parsed);
+            QString rebuilt = CodeNoteHierarchyEngine::rebuildTextFromTree(
+                                  merged, 0, false, indentDesc, hdr, {}, 0, DataModels::GlobalSettings::codeNoteSuffix,
+                                  DataModels::GlobalSettings::codeNoteAutoPopulatePointers,
+                                  m_manager ? m_manager->getPlatformPointerTypeDescription() : "[32-bit] Pointer",
+                                  DataModels::GlobalSettings::codeNotePrefix)
+                                  .trimmed();
+            if (rebuilt != m_canonicalNoteText) {
+                pushUndoSnapshot("Toggle Indent Descriptions", m_currentBaseAddress, m_canonicalNoteText);
+                updateNoteFromCanonicalText(m_currentBaseAddress, rebuilt);
+            }
+        }
+        m_codeNoteEditor->setPlainText(m_canonicalNoteText);
+    }
+    m_isSyncing = false;
+    updateEditorStatusIndicators();
+}
 
 void StructureWorkspaceDialog::onFixHierarchyClicked() {
     if (m_isSyncing || !m_codeNoteEditor)
         return;
     m_isSyncing = true;
 
-    QString text = m_codeNoteEditor->toPlainText().trimmed();
+    const bool useUnicode = m_codeNoteEditor->isUnicodeTree();
+    QString text = useUnicode ? m_canonicalNoteText.trimmed() : m_codeNoteEditor->toPlainText().trimmed();
     if (text.isEmpty()) {
         m_hierarchyWidget->clearTree();
         m_headerComment.clear();
@@ -2376,9 +2761,10 @@ void StructureWorkspaceDialog::onFixHierarchyClicked() {
         return;
     }
 
+    QString beforeCanonical = m_canonicalNoteText;
+
     m_headerComment.clear();
     QStringList lines = text.split(QRegularExpression("[\r\n]+"));
-    bool useUnicode = m_codeNoteEditor->isUnicodeTree();
     bool indentDesc = m_codeNoteEditor->isIndentDescriptions();
 
     auto parsedTree = CodeNoteHierarchyEngine::parseLinesToTree(lines, m_headerComment);
@@ -2392,10 +2778,24 @@ void StructureWorkspaceDialog::onFixHierarchyClicked() {
     // Inspect and correct top-level header pointer declarations while retaining user descriptions
     m_headerComment = CodeNoteHelper::formatHeaderComment(m_headerComment, ptrTemplate);
 
-    QString finalResult = CodeNoteHierarchyEngine::rebuildTextFromTree(mergedTree, 0, useUnicode, indentDesc, m_headerComment, {}, 0,
-                                                                       delimiter, autoPopulate, ptrTemplate, indentPrefix);
+    QString canonicalFixed = CodeNoteHierarchyEngine::rebuildTextFromTree(mergedTree, 0, false, indentDesc, m_headerComment, {}, 0,
+                                                                          delimiter, autoPopulate, ptrTemplate, indentPrefix)
+                                 .trimmed();
+    if (canonicalFixed != beforeCanonical && m_currentBaseAddress != 0) {
+        pushUndoSnapshot("Fix Hierarchy", m_currentBaseAddress, beforeCanonical);
+    }
+    updateNoteFromCanonicalText(m_currentBaseAddress, canonicalFixed);
 
-    m_codeNoteEditor->setPlainText(finalResult.trimmed());
+    if (useUnicode) {
+        QString unicodePreview = CodeNoteHierarchyEngine::rebuildTextFromTree(mergedTree, 0, true, indentDesc, m_headerComment, {}, 0,
+                                                                              delimiter, autoPopulate, ptrTemplate, indentPrefix)
+                                     .trimmed();
+        m_codeNoteEditor->setPlainText(unicodePreview);
+        m_codeNoteEditor->setReadOnly(true);
+    } else {
+        m_codeNoteEditor->setPlainText(canonicalFixed);
+        m_codeNoteEditor->setReadOnly(false);
+    }
 
     m_hierarchyWidget->populateFromNodes(mergedTree, m_headerComment);
 
@@ -2404,6 +2804,8 @@ void StructureWorkspaceDialog::onFixHierarchyClicked() {
     m_hierarchyWidget->recalculateTreeAddresses(m_currentBaseAddress, m_snapshotMemory, rootArr);
     updateOffsetPreview();
     updateMemoryHighlights();
+    updateEditorStatusIndicators();
+    updateHierarchyActionStates();
 
     m_isSyncing = false;
 
@@ -2417,14 +2819,20 @@ void StructureWorkspaceDialog::syncTreeToCodeNoteText() {
 
     bool useUnicode = m_codeNoteEditor->isUnicodeTree();
     bool indentDesc = m_codeNoteEditor->isIndentDescriptions();
-    QString newText = m_hierarchyWidget->generateCodeNoteFromTree(useUnicode, indentDesc, m_headerComment);
+    QString canonicalNew = m_hierarchyWidget->generateCodeNoteFromTree(false, indentDesc, m_headerComment).trimmed();
+    updateNoteFromCanonicalText(m_currentBaseAddress, canonicalNew);
 
-    if (m_codeNoteEditor->toPlainText() != newText) {
+    if (useUnicode) {
+        QString previewText = m_hierarchyWidget->generateCodeNoteFromTree(true, indentDesc, m_headerComment).trimmed();
+        m_codeNoteEditor->setPlainText(previewText);
+        m_codeNoteEditor->setReadOnly(true);
+    } else if (m_codeNoteEditor->toPlainText() != canonicalNew) {
         int cursorPos = m_codeNoteEditor->getCursorPosition();
-        m_codeNoteEditor->setPlainText(newText);
+        m_codeNoteEditor->setPlainText(canonicalNew);
         m_codeNoteEditor->setCursorPosition(cursorPos);
     }
 
+    updateEditorStatusIndicators();
     m_isSyncing = false;
 }
 

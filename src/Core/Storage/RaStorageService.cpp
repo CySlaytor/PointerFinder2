@@ -199,9 +199,11 @@ bool RaStorageService::loadActiveGameData(PlatformHandle processHandle, RaGameDa
                         bool ok = false;
                         note.address = note.addressHex.toUInt(&ok, 16);
                         note.noteText = obj["Note"].toString();
+                        note.diskNoteText = note.noteText;
                         note.title = extractTitleFromNote(note.noteText);
                         note.isModified = false;
                         note.isLocalOnly = false;
+                        note.hasUnsavedChanges = false;
                         outData.notes.push_back(note);
                     }
                 }
@@ -230,8 +232,10 @@ bool RaStorageService::loadActiveGameData(PlatformHandle processHandle, RaGameDa
                                                [&](const RaCodeNote& n) { return n.address == addr; });
                         if (it != outData.notes.end()) {
                             it->noteText = obj["Note"].toString();
+                            it->diskNoteText = it->noteText;
                             it->title = extractTitleFromNote(it->noteText);
                             it->isModified = false;
+                            it->hasUnsavedChanges = false;
                         }
                     }
                 }
@@ -271,16 +275,20 @@ bool RaStorageService::loadActiveGameData(PlatformHandle processHandle, RaGameDa
 
                     if (it != outData.notes.end()) {
                         it->noteText = unescapedNote;
+                        it->diskNoteText = unescapedNote;
                         it->title = extractTitleFromNote(unescapedNote);
                         it->isModified = true;
+                        it->hasUnsavedChanges = false;
                     } else {
                         RaCodeNote newNote;
                         newNote.address = addr;
                         newNote.addressHex = QString("0x%1").arg(addr, 8, 16, QChar('0'));
                         newNote.noteText = unescapedNote;
+                        newNote.diskNoteText = unescapedNote;
                         newNote.title = extractTitleFromNote(unescapedNote);
                         newNote.isModified = false;
                         newNote.isLocalOnly = true;
+                        newNote.hasUnsavedChanges = false;
                         newNote.author = "Local";
                         outData.notes.push_back(newNote);
                     }
@@ -303,16 +311,20 @@ bool RaStorageService::saveActiveNoteToUserTxt(RaGameData& gameData, uint32_t ac
 
     if (it != gameData.notes.end()) {
         it->noteText = currentNote;
+        it->diskNoteText = currentNote;
         it->title = extractTitleFromNote(currentNote);
         it->isModified = !it->isLocalOnly;
+        it->hasUnsavedChanges = false;
     } else {
         RaCodeNote newNote;
         newNote.address = activeAddr;
         newNote.addressHex = QString("0x%1").arg(activeAddr, 8, 16, QChar('0'));
         newNote.noteText = currentNote;
+        newNote.diskNoteText = currentNote;
         newNote.title = extractTitleFromNote(currentNote);
         newNote.isLocalOnly = true;
         newNote.isModified = false;
+        newNote.hasUnsavedChanges = false;
         newNote.author = "Local";
         gameData.notes.push_back(newNote);
     }
@@ -368,6 +380,116 @@ bool RaStorageService::saveActiveNoteToUserTxt(RaGameData& gameData, uint32_t ac
     if (!wroteActiveNote) {
         QString escaped = escapeUserTxt(currentNote);
         newFileLines.append(QString("N0:%1:\"%2\"").arg(activeAddrStr, escaped));
+    }
+
+    // Write out atomically via temp file
+    QString tempPath = gameData.userTxtPath + ".tmp";
+    QFile writeFile(tempPath);
+    if (!writeFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        return false;
+    }
+
+    QTextStream out(&writeFile);
+    for (const QString& l : newFileLines) {
+        out << l << "\n";
+    }
+    writeFile.close();
+
+    QFile::remove(gameData.userTxtPath);
+    return QFile::rename(tempPath, gameData.userTxtPath);
+}
+
+bool RaStorageService::saveNotesBatchToUserTxt(RaGameData& gameData, const std::vector<std::pair<uint32_t, QString>>& notes) {
+    if (!gameData.isValid || gameData.userTxtPath.isEmpty())
+        return false;
+    if (notes.empty())
+        return true;
+
+    std::vector<std::pair<uint32_t, QString>> pending;
+    pending.reserve(notes.size());
+
+    for (const auto& [addr, noteText] : notes) {
+        if (addr == 0)
+            continue;
+        pending.emplace_back(addr, noteText);
+
+        auto it = std::find_if(gameData.notes.begin(), gameData.notes.end(), [&](const RaCodeNote& n) { return n.address == addr; });
+        if (it != gameData.notes.end()) {
+            it->noteText = noteText;
+            it->diskNoteText = noteText;
+            it->title = extractTitleFromNote(noteText);
+            it->isModified = !it->isLocalOnly;
+            it->hasUnsavedChanges = false;
+        } else {
+            RaCodeNote newNote;
+            newNote.address = addr;
+            newNote.addressHex = QString("0x%1").arg(addr, 8, 16, QChar('0'));
+            newNote.noteText = noteText;
+            newNote.diskNoteText = noteText;
+            newNote.title = extractTitleFromNote(noteText);
+            newNote.isLocalOnly = true;
+            newNote.isModified = false;
+            newNote.hasUnsavedChanges = false;
+            newNote.author = "Local";
+            gameData.notes.push_back(newNote);
+        }
+    }
+
+    QStringList existingLines;
+    QFile readFile(gameData.userTxtPath);
+    if (readFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QTextStream in(&readFile);
+        while (!in.atEnd()) {
+            existingLines.append(in.readLine());
+        }
+        readFile.close();
+    }
+
+    QString vLine = !gameData.raVersionLine.isEmpty() ? gameData.raVersionLine : "1.4.2.0";
+    QString gTitle = !gameData.gameTitle.isEmpty() ? gameData.gameTitle : "Unknown Game";
+    if (!existingLines.isEmpty()) {
+        vLine = existingLines[0];
+        if (existingLines.size() > 1)
+            gTitle = existingLines[1];
+    }
+
+    QStringList newFileLines;
+    newFileLines.append(vLine);
+    newFileLines.append(gTitle);
+
+    std::vector<bool> wrote(pending.size(), false);
+    for (int i = 2; i < existingLines.size(); ++i) {
+        const QString& line = existingLines[i];
+        bool replaced = false;
+        if (line.startsWith("N0:0x", Qt::CaseInsensitive)) {
+            int firstQuote = line.indexOf('"');
+            QString addrPart = (firstQuote != -1) ? line.mid(3, firstQuote - 3).trimmed() : "";
+            if (addrPart.endsWith(':'))
+                addrPart.chop(1);
+            bool parseOk = false;
+            uint32_t lineAddr = addrPart.toUInt(&parseOk, 16);
+            if (parseOk) {
+                for (size_t p = 0; p < pending.size(); ++p) {
+                    if (pending[p].first == lineAddr) {
+                        QString addrStr = QString("0x%1").arg(lineAddr, 8, 16, QChar('0')).toLower();
+                        newFileLines.append(QString("N0:%1:\"%2\"").arg(addrStr, escapeUserTxt(pending[p].second)));
+                        wrote[p] = true;
+                        replaced = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!replaced) {
+            newFileLines.append(line);
+        }
+    }
+
+    for (size_t p = 0; p < pending.size(); ++p) {
+        if (!wrote[p]) {
+            QString addrStr = QString("0x%1").arg(pending[p].first, 8, 16, QChar('0')).toLower();
+            newFileLines.append(QString("N0:%1:\"%2\"").arg(addrStr, escapeUserTxt(pending[p].second)));
+        }
     }
 
     // Write out atomically via temp file

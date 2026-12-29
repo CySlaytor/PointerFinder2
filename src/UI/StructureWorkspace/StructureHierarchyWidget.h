@@ -7,6 +7,7 @@
 #include "UI/Widgets/MemoryViewerWidget.h"
 
 #include <QAction>
+#include <QCheckBox>
 #include <QLabel>
 #include <QPushButton>
 #include <QSplitter>
@@ -42,6 +43,9 @@ class StructureHierarchyWidget : public QWidget {
     static constexpr int ROLE_CACHED_RESOLVED_ADDR = Qt::UserRole + 9;
     static constexpr int ROLE_TWIN_ITEM = Qt::UserRole + 10;
     static constexpr int ROLE_CONSUMED_TEMPLATE_ITEM = Qt::UserRole + 11;
+    static constexpr int ROLE_LAST_VALID_NAME = Qt::UserRole + 12;
+    static constexpr int ROLE_PREV_RAW_VAL = Qt::UserRole + 13;
+    static constexpr int ROLE_PREV_RAW_ADDR = Qt::UserRole + 14;
 
     explicit StructureHierarchyWidget(QWidget* parent = nullptr);
     ~StructureHierarchyWidget() override;
@@ -71,9 +75,9 @@ class StructureHierarchyWidget : public QWidget {
     void collectScopes(std::vector<Core::ScopeCandidate>& candidateScopes, uint32_t currentBaseAddress,
                        const std::vector<uint8_t>& snapshotMemory, bool rootArr);
     void gatherHighlights(std::unordered_map<uint32_t, Widgets::MemoryViewerWidget::HighlightInfo>& highlights,
-                          std::vector<Widgets::MemoryViewerWidget::DefinedArrayInfo>& definedArrays, uint32_t currentBaseAddress,
-                          bool rootArr, const std::vector<uint8_t>& snapshotMemory,
-                          const QString& headerComment = "");
+                          std::vector<Widgets::MemoryViewerWidget::DefinedArrayInfo>& definedArrays,
+                          std::vector<uint32_t>& vtableSlotAddrs, uint32_t currentBaseAddress, bool rootArr,
+                          const std::vector<uint8_t>& snapshotMemory, const QString& headerComment = "");
 
     void updateDynamicArraySelection(uint32_t selectedAddr, uint32_t currentBaseAddress, const std::vector<uint8_t>& snapshotMemory,
                                      bool rootArr, const QString& headerComment);
@@ -110,6 +114,11 @@ class StructureHierarchyWidget : public QWidget {
 
     void setMetadataVisible(bool visible);
     bool isMetadataVisible() const;
+    QString getNodeSizeTag(QTreeWidgetItem* item) const;
+    void setHexMode(bool enabled);
+    bool isHexMode() const;
+    void updateActionButtonStates(bool hasEntry, bool hasViewerAddr);
+    void setUndoRedoState(bool canUndo, bool canRedo);
 
   signals:
     void addVariableClicked();
@@ -120,6 +129,9 @@ class StructureHierarchyWidget : public QWidget {
     void manageDescriptionsClicked();
     void treeSelectionChanged();
     void treeDataChanged();
+    void aboutToMutateTree(const QString& undoLabel);
+    void undoRequested();
+    void redoRequested();
 
     void copyRaRequested();
     void copyNoteRequested();
@@ -161,6 +173,7 @@ class StructureHierarchyWidget : public QWidget {
     QPushButton* m_followPointerBtn = nullptr;
     QPushButton* m_removeNodeBtn = nullptr;
     QPushButton* m_toggleMetadataBtn = nullptr;
+    QCheckBox* m_hexModeCheck = nullptr;
 
     // Shared Copy Actions
     QAction* m_treeCopyRaAction = nullptr;
@@ -172,6 +185,9 @@ class StructureHierarchyWidget : public QWidget {
     bool m_isSyncingSelection = false;
     bool m_isSyncingScroll = false;
     bool m_isSyncingExpand = false;
+    bool m_hexMode = true;
+    bool m_canUndo = false;
+    bool m_canRedo = false;
     int m_lastMetadataWidth = 320;
     DynamicArrayProjection m_dynamicProjection;
 
@@ -190,7 +206,10 @@ class StructureHierarchyWidget : public QWidget {
 
     void setTwinItems(QTreeWidgetItem* leftItem, QTreeWidgetItem* rightItem);
     void openSizeDropdown(QTreeWidgetItem* item, const QPoint& globalPos);
+    void openOffsetEditPopup(QTreeWidgetItem* item);
     void applySizeToItem(QTreeWidgetItem* item, const QString& newSize);
+    QString formatReadOnlyValue(uint32_t rawDword, uint32_t resolvedAddr, const QString& sizeTag, bool isPtr,
+                                const std::vector<uint8_t>& snapshotMemory) const;
 
     QIcon getThemeIcon(const QString& resourcePath) const;
 };

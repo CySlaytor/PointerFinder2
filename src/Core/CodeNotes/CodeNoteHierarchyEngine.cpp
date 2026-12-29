@@ -210,19 +210,34 @@ std::vector<std::shared_ptr<CodeNoteNode>> CodeNoteHierarchyEngine::mergeTree(co
 }
 
 std::vector<std::shared_ptr<CodeNoteNode>> CodeNoteHierarchyEngine::sortNodes(std::vector<std::shared_ptr<CodeNoteNode>>& nodes) {
-    QRegularExpression offsetRegex("^(?:\\|[\\+\\-]?|[\\+\\-])0x([0-9a-fA-F]+)", QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression offsetRegex("^(?:\\|([\\+\\-]?)|([\\+\\-]))0x([0-9a-fA-F]+)",
+                                                QRegularExpression::CaseInsensitiveOption);
+
+    auto parseSigned = [&](const QString& text, bool& outIsOffset) -> int32_t {
+        auto m = offsetRegex.match(text);
+        if (!m.hasMatch()) {
+            outIsOffset = false;
+            return 0;
+        }
+        outIsOffset = true;
+        QString sign = !m.captured(1).isEmpty() ? m.captured(1) : m.captured(2);
+        bool ok = false;
+        uint32_t absVal = m.captured(3).toUInt(&ok, 16);
+        int32_t signedVal = ok ? static_cast<int32_t>(absVal) : 0;
+        return (sign == "-") ? -signedVal : signedVal;
+    };
 
     std::sort(nodes.begin(), nodes.end(), [&](const std::shared_ptr<CodeNoteNode>& a, const std::shared_ptr<CodeNoteNode>& b) {
-        bool aIsOffset = offsetRegex.match(a->content).hasMatch();
-        bool bIsOffset = offsetRegex.match(b->content).hasMatch();
+        bool aIsOffset = false;
+        bool bIsOffset = false;
+        int32_t aVal = parseSigned(a->content, aIsOffset);
+        int32_t bVal = parseSigned(b->content, bIsOffset);
 
         if (aIsOffset != bIsOffset) {
             return !aIsOffset;
         }
 
-        if (aIsOffset) {
-            qlonglong aVal = offsetRegex.match(a->content).captured(1).toLongLong(nullptr, 16);
-            qlonglong bVal = offsetRegex.match(b->content).captured(1).toLongLong(nullptr, 16);
+        if (aIsOffset && aVal != bVal) {
             return aVal < bVal;
         }
 
@@ -237,7 +252,7 @@ QString CodeNoteHierarchyEngine::rebuildTextFromTree(const std::vector<std::shar
                                                      std::vector<bool> ancestorIsLast, int parentNestingLevel,
                                                      const QString& delimiterSuffix, bool autoPopulateTemplate,
                                                      const QString& pointerTypeTemplate, const QString& indentPrefix,
-                                                     int ancestorPipeLevel) {
+                                                     const std::vector<int>& ancestorPipeLevels) {
     QString sb = "";
 
     // Resolve active delimiter: prefer explicit parameter, fall back to global setting, then "="
@@ -303,7 +318,7 @@ QString CodeNoteHierarchyEngine::rebuildTextFromTree(const std::vector<std::shar
 
         QString prefix = "";
         int nextNestingLevel = 0;
-        int childPipeLevel = ancestorPipeLevel;
+        std::vector<int> childPipeLevels = ancestorPipeLevels;
 
         if (useUnicodeTree) {
             if (isAttachedNote) {
@@ -339,23 +354,30 @@ QString CodeNoteHierarchyEngine::rebuildTextFromTree(const std::vector<std::shar
                     nextNestingLevel = dotCount + 1;
                 }
             } else {
-                // Array element offsets (|0x..) align directly at root without plusses, or to child depth.
-                // If the node already contains a pipe prefix (e.g., "|0x" or "|+0x"), preserve nested prefix depth.
-                if (node->content.startsWith('|')) {
-                    if (node->content.startsWith("|+") || node->content.startsWith("|-")) {
-                        prefix = (indentLevel > 1) ? QString(indentLevel - 1, indentChar) : "";
-                        childPipeLevel = (indentLevel > 1) ? (indentLevel - 1) : 0;
-                    } else {
-                        prefix = (indentLevel > 0) ? QString(indentLevel, indentChar) : "";
-                        childPipeLevel = indentLevel;
+                auto buildPipeAwarePrefix = [&](int totalCols) -> QString {
+                    if (totalCols <= 0)
+                        return "";
+                    QString p(totalCols, indentChar);
+                    for (int pipeCol : ancestorPipeLevels) {
+                        if (pipeCol >= 0 && pipeCol < totalCols) {
+                            p[pipeCol] = '|';
+                        }
                     }
-                } else if (ancestorPipeLevel >= 0) {
-                    int remainingPlusses = std::max(0, indentLevel - ancestorPipeLevel - 1);
-                    prefix = QString(ancestorPipeLevel, indentChar) + "|" + QString(remainingPlusses, indentChar);
-                    childPipeLevel = ancestorPipeLevel;
+                    return p;
+                };
+
+                // Array element offsets (|0x..) align directly at root without plusses, or to child depth.
+                // Preserve all ancestor pipe columns so nested arrays inside arrays keep every '|' intact.
+                if (node->content.startsWith('|')) {
+                    int pipeCol = (node->content.startsWith("|+") || node->content.startsWith("|-"))
+                                      ? ((indentLevel > 1) ? (indentLevel - 1) : 0)
+                                      : ((indentLevel > 0) ? indentLevel : 0);
+                    prefix = buildPipeAwarePrefix(pipeCol);
+                    if (std::find(childPipeLevels.begin(), childPipeLevels.end(), pipeCol) == childPipeLevels.end()) {
+                        childPipeLevels.push_back(pipeCol);
+                    }
                 } else {
-                    prefix = indentLevel > 0 ? QString(indentLevel, indentChar) : "";
-                    childPipeLevel = -1;
+                    prefix = buildPipeAwarePrefix(indentLevel);
                 }
 
                 // Dynamically calculate the exact character width before the hexadecimal offset starts
@@ -417,7 +439,7 @@ QString CodeNoteHierarchyEngine::rebuildTextFromTree(const std::vector<std::shar
             }
             sb.append(rebuildTextFromTree(node->children, indentLevel + 1, useUnicodeTree, indentDescriptions, "", nextAncestors,
                                           nextNestingLevel, effectiveDelimiter, autoPopulateTemplate, pointerTypeTemplate, indentPrefix,
-                                          childPipeLevel));
+                                          childPipeLevels));
         }
     }
     return sb;
@@ -428,10 +450,127 @@ QString CodeNoteHierarchyEngine::rebuildTextFromTree(const std::vector<std::shar
                                                      std::vector<bool> ancestorIsLast, int parentNestingLevel,
                                                      const QString& delimiterSuffix, bool autoPopulateTemplate,
                                                      const QString& pointerTypeTemplate, const QString& indentPrefix,
-                                                     int ancestorPipeLevel) {
+                                                     const std::vector<int>& ancestorPipeLevels) {
     bool useUnicode = style.startsWith("Unicode Tree", Qt::CaseInsensitive);
     return rebuildTextFromTree(nodes, indentLevel, useUnicode, indentDescriptions, headerComment, ancestorIsLast, parentNestingLevel,
-                               delimiterSuffix, autoPopulateTemplate, pointerTypeTemplate, indentPrefix, ancestorPipeLevel);
+                               delimiterSuffix, autoPopulateTemplate, pointerTypeTemplate, indentPrefix, ancestorPipeLevels);
+}
+
+void CodeNoteHierarchyEngine::parseSizeAndDescription(const QString& rawDesc, QString& outSize, QString& outCleanDesc) {
+    QString trimmed = rawDesc.trimmed();
+    outSize.clear();
+    outCleanDesc = trimmed;
+
+    static const QRegularExpression bracketRx(R"(^\[([^\]]+)\]\s*(.*)$)");
+    auto match = bracketRx.match(trimmed);
+    if (match.hasMatch()) {
+        QString tag = match.captured(1).trimmed();
+        // Validate whether the bracket represents a memory size, data type, bitfield, mask, or byte span
+        static const QRegularExpression sizePatternRx(
+            R"((\d+-bit|\d+\s*x\s*\d+\s*bytes|\d+\s*bytes|float|double|byte|bit\d*|pointer|\&|lower|upper|mbf|ascii))",
+            QRegularExpression::CaseInsensitiveOption);
+        if (sizePatternRx.match(tag).hasMatch()) {
+            outSize = tag;
+            outCleanDesc = match.captured(2).trimmed();
+        }
+    }
+}
+
+bool CodeNoteHierarchyEngine::parseArrayDimensionsFromText(const QString& text, uint32_t& outTotalBytes, uint32_t& outStride) {
+    outTotalBytes = 0;
+    outStride = 0;
+
+    static const QRegularExpression arrayDimRx(R"((?:\[)?(?:(\d+)\s*x\s*(\d+)|(\d+))\s*bytes(?:\])?)",
+                                               QRegularExpression::CaseInsensitiveOption);
+    auto match = arrayDimRx.match(text);
+    if (!match.hasMatch())
+        return false;
+
+    if (!match.captured(1).isEmpty() && !match.captured(2).isEmpty()) {
+        uint32_t count = match.captured(1).toUInt();
+        uint32_t stride = match.captured(2).toUInt();
+        outTotalBytes = count * stride;
+        outStride = stride;
+        return outTotalBytes > 0;
+    }
+    if (!match.captured(3).isEmpty()) {
+        outTotalBytes = match.captured(3).toUInt();
+        outStride = 0;
+        return outTotalBytes > 0;
+    }
+    return false;
+}
+
+uint32_t CodeNoteHierarchyEngine::extractMaskValueFromText(const QString& text) {
+    static const QRegularExpression maskRx(R"(\&\s*(?:0x([0-9a-fA-F]+)|(\d+)))");
+    auto match = maskRx.match(text);
+    if (match.hasMatch()) {
+        bool ok = false;
+        if (!match.captured(1).isEmpty()) {
+            uint32_t val = match.captured(1).toUInt(&ok, 16);
+            if (ok && val != 0)
+                return val;
+        } else if (!match.captured(2).isEmpty()) {
+            uint32_t val = match.captured(2).toUInt(&ok, 10);
+            if (ok && val != 0)
+                return val;
+        }
+    }
+    return 0;
+}
+
+uint32_t CodeNoteHierarchyEngine::resolveVarSizeFromTag(const QString& sizeTag) {
+    QString tagLower = sizeTag.trimmed().toLower();
+    if (tagLower.startsWith('[') && tagLower.endsWith(']')) {
+        tagLower = tagLower.mid(1, tagLower.length() - 2).trimmed();
+    }
+
+    if (tagLower.startsWith("8-bit") || tagLower == "8bit" || tagLower == "byte" || tagLower.startsWith("bit") ||
+        tagLower.contains("bitflag") || tagLower == "lower4" || tagLower == "upper4") {
+        return 1;
+    }
+    if (tagLower.startsWith("16-bit") || tagLower == "16bit" || tagLower == "short") {
+        return 2;
+    }
+    if (tagLower.startsWith("24-bit") || tagLower == "24bit") {
+        return 3;
+    }
+    if (tagLower.startsWith("64-bit") || tagLower == "64bit" || tagLower.contains("double")) {
+        return 8;
+    }
+    return 4;
+}
+
+bool CodeNoteHierarchyEngine::parseOffsetLine(const QString& content, QString& outRawOffsetToken, int32_t& outOffsetValue,
+                                              bool& outIsArrayElement, bool& outIsArrayChild, QString& outDelimiter, QString& outDesc) {
+    static const QRegularExpression offsetRx("^((?:\\|[\\+\\-]?|[\\+\\-])0x[0-9a-fA-F]+)(?:([=:\\s\\|]+)(.*))?$",
+                                             QRegularExpression::CaseInsensitiveOption);
+    auto match = offsetRx.match(content.trimmed());
+    if (!match.hasMatch())
+        return false;
+
+    outRawOffsetToken = match.captured(1);
+    outIsArrayChild = outRawOffsetToken.startsWith("|+") || outRawOffsetToken.startsWith("|-");
+    outIsArrayElement = !outIsArrayChild && outRawOffsetToken.startsWith('|');
+
+    QString stripped = (outIsArrayChild || outIsArrayElement) ? outRawOffsetToken.mid(1) : outRawOffsetToken;
+    bool neg = stripped.startsWith('-');
+    if (stripped.startsWith('-') || stripped.startsWith('+')) {
+        stripped = stripped.mid(1);
+    }
+    if (stripped.startsWith("0x", Qt::CaseInsensitive)) {
+        stripped = stripped.mid(2);
+    }
+
+    bool ok = false;
+    uint32_t absVal = stripped.toUInt(&ok, 16);
+    outOffsetValue = ok ? (neg ? -static_cast<int32_t>(absVal) : static_cast<int32_t>(absVal)) : 0;
+
+    outDelimiter = match.captured(2).trimmed();
+    if (outDelimiter.isEmpty())
+        outDelimiter = "=";
+    outDesc = match.captured(3).trimmed();
+    return true;
 }
 
 } // namespace PointerFinder2::Core

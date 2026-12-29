@@ -5,8 +5,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QTimer>
 
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +31,7 @@ class MemoryViewerWidget : public QAbstractScrollArea {
         uint32_t size = 4;
         bool isPointer = false;
         bool isChildOfActive = false;
+        bool isProjected = false;
         uint32_t pointerMask = 0xFFFFFFFF; // Bitmask defining relevant pointer address bits (defaults to full 32-bit address)
     };
 
@@ -37,6 +40,7 @@ class MemoryViewerWidget : public QAbstractScrollArea {
         uint32_t startAddress = 0;
         uint32_t endAddress = 0;
         uint32_t size = 0;
+        uint32_t stride = 0;
     };
 
     struct NavState {
@@ -54,8 +58,10 @@ class MemoryViewerWidget : public QAbstractScrollArea {
     explicit MemoryViewerWidget(QWidget* parent = nullptr);
     ~MemoryViewerWidget() override;
 
-    void setMemoryData(std::vector<uint8_t> memData, uint32_t memoryBaseAddress, bool isBigEndian = false);
-    void setMemoryRegions(std::vector<uint8_t> memData, const std::vector<MemoryRegionDescriptor>& regions, bool isBigEndian = false);
+    void setMemoryData(std::vector<uint8_t> memData, uint32_t memoryBaseAddress, bool isBigEndian = false,
+                       bool preserveViewState = false);
+    void setMemoryRegions(std::vector<uint8_t> memData, const std::vector<MemoryRegionDescriptor>& regions, bool isBigEndian = false,
+                          bool preserveViewState = false);
     void clearMemory();
 
     ViewMode getViewMode() const { return m_viewMode; }
@@ -69,6 +75,10 @@ class MemoryViewerWidget : public QAbstractScrollArea {
 
     void setDefinedArrays(const std::vector<DefinedArrayInfo>& arrays);
     void clearDefinedArrays();
+
+    void setVTableSlotAddresses(std::vector<uint32_t> slotAddresses);
+    void setPointerTargetValidator(std::function<bool(uint32_t)> validator);
+    bool isAddressProjected(uint32_t address) const;
 
     bool hasRangeSelection() const { return m_hasRangeSelection; }
     uint32_t getRangeStart() const { return m_rangeStart; }
@@ -95,6 +105,7 @@ class MemoryViewerWidget : public QAbstractScrollArea {
     uint32_t getMemoryBase() const { return m_memoryBaseAddress; }
     size_t getMemorySize() const { return m_memoryData.size(); }
     int getContentWidth32Bit() const;
+    int getContentWidthForMode(ViewMode mode) const;
 
   signals:
     void addressSelected(uint32_t address);
@@ -146,6 +157,14 @@ class MemoryViewerWidget : public QAbstractScrollArea {
 
     std::unordered_map<uint32_t, HighlightInfo> m_highlights;
     std::vector<DefinedArrayInfo> m_definedArrays;
+    std::vector<uint32_t> m_vtableSlotAddrs;
+    std::function<bool(uint32_t)> m_pointerTargetValidator;
+
+    // Snapshot-diff byte flash state (strictly triggered on manual RAM snapshot refresh; never polls RAM)
+    static constexpr float CHANGE_FLASH_DURATION = 1.25f;
+    std::vector<float> m_byteFlashTimers;
+    bool m_anyFlashActive = false;
+    QTimer* m_flashTimer = nullptr;
 
     uint32_t m_selectedAddress = 0;
     uint32_t m_hoverAddress = 0;
@@ -187,6 +206,11 @@ class MemoryViewerWidget : public QAbstractScrollArea {
     int64_t totalRows() const;
     uint32_t addressAtPosition(const QPoint& pos) const;
     QString formatFloatString(float fVal, uint32_t rawVal) const;
+
+    bool isVTableSlotCandidate(uint32_t address, uint32_t rawDword, bool hasVarHighlight) const;
+    bool hasSameRegionLayout(const std::vector<MemoryRegionDescriptor>& newRegions, size_t newSize) const;
+    void computeSnapshotByteDiff(const std::vector<uint8_t>& oldData);
+    void onFlashTick();
 
     const StackedRegion* findRegionForRow(int64_t row) const;
     const StackedRegion* findRegionForAddress(uint32_t address) const;

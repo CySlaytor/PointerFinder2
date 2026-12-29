@@ -16,6 +16,7 @@ struct ScopeCandidate {
     int depth = 0;
     bool isArrayScope = false;
     uint32_t arraySize = 0;
+    bool isDynamicProjection = false;
 };
 
 struct ScopeMatch {
@@ -25,6 +26,7 @@ struct ScopeMatch {
     int depth = 0;
     bool isValid = false;
     bool isArrayScope = false;
+    bool isDynamicProjection = false;
 };
 
 // Service providing memory dereferencing, parent pointer scope resolution,
@@ -36,7 +38,8 @@ class StructureAnalyzer {
 
     static ScopeMatch findBestScopeForAddress(uint32_t selectedAddr, uint32_t rootBaseAddress, const std::vector<ScopeCandidate>& scopes,
                                               Emulators::IEmulatorManager* manager, const std::vector<uint8_t>& snapshotMemory,
-                                              bool rootIsArray = false, uint32_t rootArraySize = 0, bool rootPointerIsArray = false);
+                                              bool rootIsArray = false, uint32_t rootArraySize = 0, bool rootPointerIsArray = false,
+                                              void* preferredScopeIdentifier = nullptr);
 
     static QString suggestDefaultType(uint32_t address, Emulators::IEmulatorManager* manager, const std::vector<uint8_t>& snapshotMemory);
 };

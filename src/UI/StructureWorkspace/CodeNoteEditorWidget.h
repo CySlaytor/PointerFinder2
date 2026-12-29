@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QCheckBox>
+#include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QWidget>
@@ -18,6 +19,8 @@ class CodeNoteEditorWidget : public QWidget {
     QString toPlainText() const;
     void setPlainText(const QString& text);
     void clear();
+    void setReadOnly(bool readOnly);
+    void setStatusIndicators(int charCount, bool isUnsaved, bool isPreviewOnly);
 
     bool isUnicodeTree() const;
     void setUnicodeTree(bool enabled);
@@ -37,6 +40,7 @@ class CodeNoteEditorWidget : public QWidget {
   signals:
     void fixHierarchyClicked();
     void hierarchyStyleChanged();
+    void textEdited();
     void statusMessageRequested(const QString& message);
 
   private slots:
@@ -44,10 +48,12 @@ class CodeNoteEditorWidget : public QWidget {
 
   private:
     QPlainTextEdit* m_codeNoteTextEdit = nullptr;
+    QLabel* m_metaStatusLabel = nullptr;
     QCheckBox* m_unicodeTreeCheck = nullptr;
     QCheckBox* m_indentDescCheck = nullptr;
     QPushButton* m_fixHierarchyBtn = nullptr;
     QPushButton* m_copyCodeNoteBtn = nullptr;
+    bool m_suppressTextChanged = false;
 
     void setupLayout();
     QIcon getThemeIcon(const QString& resourcePath) const;

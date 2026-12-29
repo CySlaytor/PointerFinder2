@@ -35,6 +35,10 @@ void CodeNoteEditorWidget::setupLayout() {
     rightLayout->setContentsMargins(0, 0, 0, 0);
     rightLayout->setSpacing(6);
 
+    m_metaStatusLabel = new QLabel("Length: 0", this);
+    m_metaStatusLabel->setObjectName("subTextDescLabel");
+    rightLayout->addWidget(m_metaStatusLabel);
+
     m_codeNoteTextEdit = new QPlainTextEdit(this);
     QFont monoFont("Consolas", 9);
     monoFont.setStyleHint(QFont::Monospace);
@@ -81,20 +85,52 @@ void CodeNoteEditorWidget::setupLayout() {
     connect(m_indentDescCheck, &QCheckBox::checkStateChanged, this, &CodeNoteEditorWidget::hierarchyStyleChanged);
     connect(m_fixHierarchyBtn, &QPushButton::clicked, this, &CodeNoteEditorWidget::fixHierarchyClicked);
     connect(m_copyCodeNoteBtn, &QPushButton::clicked, this, &CodeNoteEditorWidget::onCopyCodeNoteClicked);
+    connect(m_codeNoteTextEdit, &QPlainTextEdit::textChanged, this, [this]() {
+        if (!m_suppressTextChanged) {
+            emit textEdited();
+        }
+    });
 }
 
 QString CodeNoteEditorWidget::toPlainText() const { return m_codeNoteTextEdit ? m_codeNoteTextEdit->toPlainText() : QString(); }
 
 void CodeNoteEditorWidget::setPlainText(const QString& text) {
     if (m_codeNoteTextEdit) {
+        m_suppressTextChanged = true;
         m_codeNoteTextEdit->setPlainText(text);
+        m_suppressTextChanged = false;
     }
 }
 
 void CodeNoteEditorWidget::clear() {
     if (m_codeNoteTextEdit) {
+        m_suppressTextChanged = true;
         m_codeNoteTextEdit->clear();
+        m_suppressTextChanged = false;
     }
+}
+
+void CodeNoteEditorWidget::setReadOnly(bool readOnly) {
+    if (m_codeNoteTextEdit) {
+        m_codeNoteTextEdit->setReadOnly(readOnly);
+    }
+}
+
+void CodeNoteEditorWidget::setStatusIndicators(int charCount, bool isUnsaved, bool isPreviewOnly) {
+    if (!m_metaStatusLabel)
+        return;
+    bool isDark = (GlobalSettings::activeTheme.compare("Light", Qt::CaseInsensitive) != 0);
+    QString baseCol = isDark ? "#58B2FF" : "#1768C9";
+    QString warnCol = isDark ? "#F2BE2C" : "#A57000";
+
+    QString html = QString("<span style='color:%1;'>Length: %2</span>").arg(baseCol).arg(charCount);
+    if (isUnsaved) {
+        html += QString("&nbsp;&nbsp;<span style='color:%1;'>* Unsaved</span>").arg(warnCol);
+    }
+    if (isPreviewOnly) {
+        html += QString("&nbsp;&nbsp;<span style='color:%1;'>(Preview Only)</span>").arg(warnCol);
+    }
+    m_metaStatusLabel->setText(html);
 }
 
 bool CodeNoteEditorWidget::isUnicodeTree() const { return m_unicodeTreeCheck ? m_unicodeTreeCheck->isChecked() : false; }

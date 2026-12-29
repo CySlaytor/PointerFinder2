@@ -181,14 +181,26 @@ void DissectAddressBar::populateAddressDropdown(const RaGameData& gameData, uint
 
     int selectSourceRow = 0;
 
+    const bool isDark = (GlobalSettings::activeTheme.compare("Light", Qt::CaseInsensitive) != 0);
     for (size_t i = 0; i < sortedNotes.size(); ++i) {
         const auto& n = sortedNotes[i];
-        QString tag = n.isLocalOnly ? "(Local)" : (n.isModified ? "(Modified)" : "(Server)");
+        QString tag = n.isLocalOnly ? "[LOCAL]" : (n.isModified ? "(Modified)" : "(Server)");
+        QString dirtySuffix = n.hasUnsavedChanges ? " *" : "";
         QString itemText =
-            QString("0x%1 - %2 %3").arg(QString::number(n.address, 16).toUpper().rightJustified(8, '0')).arg(n.title).arg(tag);
+            QString("0x%1 - %2 %3%4").arg(QString::number(n.address, 16).toUpper().rightJustified(8, '0')).arg(n.title, tag, dirtySuffix);
 
         auto* item = new QStandardItem(itemText);
         item->setData(n.address, Qt::UserRole);
+        item->setData(n.noteText, AddressFilterProxyModel::ROLE_FULL_NOTE_TEXT);
+        // Full note text covers nested offset tokens, field names, size tags, and enum descriptions
+        item->setData(n.noteText, AddressFilterProxyModel::ROLE_HIERARCHY_TEXT);
+        if (n.hasUnsavedChanges) {
+            item->setForeground(QBrush(isDark ? QColor("#F2BE2C") : QColor("#A57000")));
+        } else if (n.isLocalOnly) {
+            item->setForeground(QBrush(isDark ? QColor("#58B2FF") : QColor("#1768C9")));
+        } else if (n.isModified) {
+            item->setForeground(QBrush(isDark ? QColor("#FF9E38") : QColor("#C2600A")));
+        }
         m_addressSourceModel->appendRow(item);
 
         if (m_currentBaseAddress != 0 && n.address == m_currentBaseAddress) {
@@ -196,7 +208,13 @@ void DissectAddressBar::populateAddressDropdown(const RaGameData& gameData, uint
         }
     }
 
-    m_addressProxyModel->setSearchFilter(m_addressSearchEdit ? m_addressSearchEdit->text() : "");
+    QString filterText = m_addressSearchEdit ? m_addressSearchEdit->text() : "";
+    m_addressProxyModel->setSearchFilter(filterText);
+    if (m_addressSearchEdit) {
+        m_addressSearchEdit->setToolTip(filterText.trimmed().isEmpty()
+                                            ? QString("Search by address, header, note text, field name, or enum description")
+                                            : QString("%1 matching Code Note(s)").arg(m_addressProxyModel->rowCount()));
+    }
 
     QModelIndex srcIndex = m_addressSourceModel->index(selectSourceRow, 0);
     QModelIndex proxyIndex = m_addressProxyModel->mapFromSource(srcIndex);
@@ -223,6 +241,11 @@ void DissectAddressBar::onAddressSearchTextChanged(const QString& text) {
     m_addressSelectCombo->blockSignals(true);
     m_addressProxyModel->setSearchFilter(text);
     m_addressSelectCombo->blockSignals(false);
+    if (m_addressSearchEdit) {
+        m_addressSearchEdit->setToolTip(text.trimmed().isEmpty()
+                                            ? QString("Search by address, header, note text, field name, or enum description")
+                                            : QString("%1 matching Code Note(s)").arg(m_addressProxyModel->rowCount()));
+    }
 
     if (m_addressProxyModel->rowCount() > 0) {
         // Retain active address selection if it is present within filtered results

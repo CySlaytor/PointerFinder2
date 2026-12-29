@@ -8,8 +8,11 @@
 #include <QDir>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QMenu>
+#include <QMessageBox>
+#include <QPainter>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QSettings>
@@ -18,6 +21,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <set>
 
@@ -28,6 +32,7 @@ using namespace PointerFinder2::DataModels;
 
 namespace {
 // Item delegate restricting cell editing strictly to Column 0 (Description / Name)
+// and rendering a non-destructive "[Tmpl]" badge on template-inherited array entries.
 class NonEditableColumnDelegate : public QStyledItemDelegate {
   public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -37,90 +42,31 @@ class NonEditableColumnDelegate : public QStyledItemDelegate {
         }
         return QStyledItemDelegate::createEditor(parent, option, index);
     }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        QStyleOptionViewItem opt(option);
+        initStyleOption(&opt, index);
+        if (index.column() == 0 && index.data(StructureHierarchyWidget::ROLE_IS_TEMPLATE_INHERITED).toBool()) {
+            opt.text = opt.text + " [Tmpl]";
+        }
+        QStyledItemDelegate::paint(painter, opt, index);
+    }
 };
 
-// Extracts bracketed size/mask specifiers into a dedicated clean string (without brackets) and returns the clean description
-void parseSizeAndDescription(const QString& rawDesc, QString& outSize, QString& outCleanDesc) {
-    QString trimmed = rawDesc.trimmed();
-    outSize.clear();
-    outCleanDesc = trimmed;
-
-    static const QRegularExpression bracketRx(R"(^\[([^\]]+)\]\s*(.*)$)");
-    auto match = bracketRx.match(trimmed);
-    if (match.hasMatch()) {
-        QString tag = match.captured(1).trimmed();
-        // Validate whether the bracket represents a memory size, data type, bitfield, mask, or byte span
-        static const QRegularExpression sizePatternRx(
-            R"((\d+-bit|\d+\s*x\s*\d+\s*bytes|\d+\s*bytes|float|double|byte|bit\d*|pointer|\&|lower|upper|mbf|ascii))",
-            QRegularExpression::CaseInsensitiveOption);
-        if (sizePatternRx.match(tag).hasMatch()) {
-            outSize = tag; // Clean representation without brackets
-            outCleanDesc = match.captured(2).trimmed();
-        }
-    }
+inline void parseSizeAndDescription(const QString& rawDesc, QString& outSize, QString& outCleanDesc) {
+    CodeNoteHierarchyEngine::parseSizeAndDescription(rawDesc, outSize, outCleanDesc);
 }
 
-// Extracts numeric bitmask from a text string (e.g. "& 0x1FFFFFFF", "& 33554431")
-uint32_t extractMaskValueFromText(const QString& text) {
-    static const QRegularExpression maskRx(R"(\&\s*(?:0x([0-9a-fA-F]+)|(\d+)))");
-    auto match = maskRx.match(text);
-    if (match.hasMatch()) {
-        bool ok = false;
-        if (!match.captured(1).isEmpty()) {
-            uint32_t val = match.captured(1).toUInt(&ok, 16);
-            if (ok && val != 0)
-                return val;
-        } else if (!match.captured(2).isEmpty()) {
-            uint32_t val = match.captured(2).toUInt(&ok, 10);
-            if (ok && val != 0)
-                return val;
-        }
-    }
-    return 0;
+inline uint32_t extractMaskValueFromText(const QString& text) {
+    return CodeNoteHierarchyEngine::extractMaskValueFromText(text);
 }
 
-bool parseArrayDimensionsFromText(const QString& text, uint32_t& outTotalBytes, uint32_t& outStride) {
-    static const QRegularExpression arrayDimRx(R"((?:\[)?(?:(\d+)\s*x\s*(\d+)|(\d+))\s*bytes(?:\])?)",
-                                               QRegularExpression::CaseInsensitiveOption);
-    auto match = arrayDimRx.match(text);
-    if (!match.hasMatch())
-        return false;
-
-    if (!match.captured(1).isEmpty() && !match.captured(2).isEmpty()) {
-        uint32_t count = match.captured(1).toUInt();
-        uint32_t stride = match.captured(2).toUInt();
-        outTotalBytes = count * stride;
-        outStride = stride;
-        return outTotalBytes > 0;
-    }
-    if (!match.captured(3).isEmpty()) {
-        outTotalBytes = match.captured(3).toUInt();
-        outStride = 0;
-        return outTotalBytes > 0;
-    }
-    return false;
+inline bool parseArrayDimensionsFromText(const QString& text, uint32_t& outTotalBytes, uint32_t& outStride) {
+    return CodeNoteHierarchyEngine::parseArrayDimensionsFromText(text, outTotalBytes, outStride);
 }
 
-uint32_t resolveVarSizeFromTag(const QString& sizeTag) {
-    QString tagLower = sizeTag.trimmed().toLower();
-    if (tagLower.startsWith('[') && tagLower.endsWith(']')) {
-        tagLower = tagLower.mid(1, tagLower.length() - 2).trimmed();
-    }
-
-    if (tagLower.startsWith("8-bit") || tagLower == "8bit" || tagLower == "byte" || tagLower.startsWith("bit") ||
-        tagLower.contains("bitflag") || tagLower == "lower4" || tagLower == "upper4") {
-        return 1;
-    }
-    if (tagLower.startsWith("16-bit") || tagLower == "16bit" || tagLower == "short") {
-        return 2;
-    }
-    if (tagLower.startsWith("24-bit") || tagLower == "24bit") {
-        return 3;
-    }
-    if (tagLower.startsWith("64-bit") || tagLower == "64bit" || tagLower.contains("double")) {
-        return 8;
-    }
-    return 4;
+inline uint32_t resolveVarSizeFromTag(const QString& sizeTag) {
+    return CodeNoteHierarchyEngine::resolveVarSizeFromTag(sizeTag);
 }
 
 int32_t getNodeOffsetValue(QTreeWidgetItem* item) {
@@ -135,6 +81,10 @@ static const QStringList StandardRATypes = {
     "16-bit BE",  "24-bit BE",  "32-bit BE",  "Float",
     "Float BE",   "Double32",   "Double32 BE","MBF32",
     "MBF32 LE"
+};
+
+static const QStringList BitfieldRATypes = {
+    "Bit0", "Bit1", "Bit2", "Bit3", "Bit4", "Bit5", "Bit6", "Bit7", "Lower4", "Upper4", "BitCount"
 };
 } // namespace
 
@@ -378,6 +328,14 @@ bool StructureHierarchyWidget::isMetadataVisible() const {
     return m_metadataTree && m_metadataTree->isVisible();
 }
 
+QString StructureHierarchyWidget::getNodeSizeTag(QTreeWidgetItem* item) const {
+    if (!item)
+        return QString();
+    QTreeWidgetItem* hierItem = (item->treeWidget() == m_metadataTree) ? getTwinItem(item) : item;
+    QTreeWidgetItem* meta = hierItem ? getTwinItem(hierItem) : item;
+    return meta ? meta->text(META_COL_SIZE).trimmed() : QString();
+}
+
 void StructureHierarchyWidget::onToggleMetadataClicked() {
     setMetadataVisible(m_toggleMetadataBtn->isChecked());
 }
@@ -492,6 +450,7 @@ void StructureHierarchyWidget::setupLayout() {
     m_structureTree->setHeaderLabels({"Description / Name"});
     m_structureTree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_structureTree->header()->setSectionResizeMode(0, QHeaderView::Interactive);
+    m_structureTree->header()->setStretchLastSection(true);
     m_structureTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_structureTree->setAlternatingRowColors(true);
     m_structureTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -704,13 +663,19 @@ void StructureHierarchyWidget::setupLayout() {
     m_toggleMetadataBtn->setAutoDefault(false);
     m_toggleMetadataBtn->setDefault(false);
 
-    // Reordered exactly to: Add Variable | Add Pointer | Follow Pointer | Descriptions | Remove | Metadata
+    m_hexModeCheck = new QCheckBox("Hex", this);
+    m_hexModeCheck->setToolTip("Display Dissect Hierarchy variable values in hexadecimal (does not affect Memory Viewer).");
+    m_hexModeCheck->setChecked(true);
+    m_hexModeCheck->setFixedHeight(26);
+
+    // Reordered exactly to: Add Variable | Add Pointer | Follow Pointer | Descriptions | Remove | Metadata | Hex
     treeButtonsRow->addWidget(m_addVariableBtn, 1);
     treeButtonsRow->addWidget(m_addPointerBtn, 1);
     treeButtonsRow->addWidget(m_followPointerBtn, 1);
     treeButtonsRow->addWidget(m_descriptionsBtn, 1);
     treeButtonsRow->addWidget(m_removeNodeBtn, 1);
     treeButtonsRow->addWidget(m_toggleMetadataBtn, 1);
+    treeButtonsRow->addWidget(m_hexModeCheck);
     leftLayout->addLayout(treeButtonsRow);
 
     // Load persisted column widths and metadata visibility
@@ -729,6 +694,10 @@ void StructureHierarchyWidget::setupLayout() {
     connect(m_followPointerBtn, &QPushButton::clicked, this, &StructureHierarchyWidget::followPointerClicked);
     connect(m_removeNodeBtn, &QPushButton::clicked, this, &StructureHierarchyWidget::removeNodeClicked);
     connect(m_toggleMetadataBtn, &QPushButton::clicked, this, &StructureHierarchyWidget::onToggleMetadataClicked);
+    connect(m_hexModeCheck, &QCheckBox::checkStateChanged, this, [this](Qt::CheckState state) {
+        m_hexMode = (state == Qt::Checked);
+        emit treeSelectionChanged();
+    });
 }
 
 bool StructureHierarchyWidget::eventFilter(QObject* obj, QEvent* event) {
@@ -742,6 +711,28 @@ bool StructureHierarchyWidget::eventFilter(QObject* obj, QEvent* event) {
                          (m_structureTree->isAncestorOf(focusW) || m_metadataTree->isAncestorOf(focusW));
 
         if (!isEditing) {
+            if (keyEvent->matches(QKeySequence::Undo)) {
+                keyEvent->accept();
+                emit undoRequested();
+                return true;
+            }
+            if (keyEvent->matches(QKeySequence::Redo)) {
+                keyEvent->accept();
+                emit redoRequested();
+                return true;
+            }
+            if (keyEvent->matches(QKeySequence::SelectAll)) {
+                keyEvent->accept();
+                m_structureTree->selectAll();
+                return true;
+            }
+            if (keyEvent->key() == Qt::Key_F2) {
+                if (auto* cur = m_structureTree->currentItem(); cur && !isTemplateInheritedItem(cur)) {
+                    keyEvent->accept();
+                    m_structureTree->editItem(cur, 0);
+                    return true;
+                }
+            }
             if (keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter || keyEvent->key() == Qt::Key_F) {
                 keyEvent->accept();
                 emit followPointerClicked();
@@ -827,16 +818,23 @@ void StructureHierarchyWidget::cloneTemplateSubtree(QTreeWidgetItem* templatePar
                                                                          : srcLeft->data(1, Qt::UserRole + 1).toString();
         QString sizeStr = srcRight ? srcRight->text(META_COL_SIZE) : "";
 
+        const bool isDark = (GlobalSettings::activeTheme.compare("Light", Qt::CaseInsensitive) != 0);
+        const QColor inheritedCol = isDark ? QColor("#949CAE") : QColor("#757D8B");
+
         auto* dstLeft = new QTreeWidgetItem(targetParent);
         dstLeft->setText(0, srcLeft->text(0));
+        dstLeft->setForeground(0, QBrush(inheritedCol));
         dstLeft->setFlags(dstLeft->flags() & ~Qt::ItemIsEditable);
 
         auto* dstRight = new QTreeWidgetItem(targetMetaParent);
         dstRight->setText(META_COL_SIZE, sizeStr);
+        dstRight->setForeground(META_COL_SIZE, QBrush(inheritedCol));
 
         QString offsetHex = QString("%1").arg(std::abs(offsetVal), 2, 16, QChar('0')).toUpper();
         QString displayOffset = (offsetVal < 0 ? "-0x" : "+0x") + offsetHex;
         dstRight->setText(META_COL_OFFSET, displayOffset);
+        dstRight->setForeground(META_COL_OFFSET, QBrush(inheritedCol));
+        dstRight->setToolTip(META_COL_OFFSET, "Inherited from array template — edit offset under the template node.");
 
         setTwinItems(dstLeft, dstRight);
 
@@ -1167,6 +1165,7 @@ void StructureHierarchyWidget::populateTreeFromHierarchyNodes(const std::vector<
             // Left Tree Item: Clean Description / Name
             auto* leftItem = new QTreeWidgetItem(parentItem ? parentItem : m_structureTree->invisibleRootItem());
             leftItem->setText(0, cleanDesc);
+            leftItem->setData(0, ROLE_LAST_VALID_NAME, cleanDesc);
             leftItem->setFlags(leftItem->flags() | Qt::ItemIsEditable);
 
             // Right Grid Item: Pinned Size, Offset, Resolved RAM, Pointer Val
@@ -1439,16 +1438,36 @@ void StructureHierarchyWidget::recalculateTreeAddresses(uint32_t currentBaseAddr
         auto valOpt = readMemoryDword(resolved, snapshotMemory);
         uint32_t nextBase = 0;
         bool nextValid = false;
+        const bool isPtr = isPointerItem(node);
+        const bool isInlineArr = isInlineArrayItem(node);
+        const QString sizeTag = meta ? meta->text(META_COL_SIZE) : "";
 
         if (valOpt.has_value()) {
             uint32_t rawVal = valOpt.value();
-            QString valHex = QString("%1").arg(rawVal, 8, 16, QChar('0')).toUpper();
+            bool valChanged = false;
+            QVariant prevAddrVar = node->data(0, ROLE_PREV_RAW_ADDR);
+            QVariant prevValVar = node->data(0, ROLE_PREV_RAW_VAL);
+            if (prevAddrVar.isValid() && prevValVar.isValid() && prevAddrVar.toUInt() == resolved && prevValVar.toUInt() != rawVal) {
+                valChanged = true;
+            }
+            node->setData(0, ROLE_PREV_RAW_ADDR, resolved);
+            node->setData(0, ROLE_PREV_RAW_VAL, rawVal);
+
             if (meta) {
-                meta->setText(META_COL_VALUE, "0x" + valHex);
-                meta->setForeground(META_COL_VALUE, palette().color(QPalette::Text));
+                const bool isDark = (GlobalSettings::activeTheme.compare("Light", Qt::CaseInsensitive) != 0);
+                QString dispVal = formatReadOnlyValue(rawVal, resolved, sizeTag, isPtr, snapshotMemory);
+                meta->setText(META_COL_VALUE, dispVal);
+                if (valChanged) {
+                    meta->setForeground(META_COL_VALUE, isDark ? QColor("#78FFBC") : QColor("#076B3E"));
+                    meta->setBackground(META_COL_VALUE, isDark ? QColor(48, 240, 155, 70) : QColor(32, 192, 118, 55));
+                } else {
+                    meta->setForeground(META_COL_VALUE, isPtr ? (isDark ? QColor("#FF7B72") : QColor("#B91C1C"))
+                                                              : palette().color(QPalette::Text));
+                    meta->setBackground(META_COL_VALUE, QBrush());
+                }
             }
 
-            if (isPointerItem(node)) {
+            if (isPtr) {
                 if (isValidPointerForNode(rawVal, node)) {
                     nextBase = m_manager->unnormalizeAddress(QString::number(rawVal, 16));
                     nextValid = true;
@@ -1457,7 +1476,7 @@ void StructureHierarchyWidget::recalculateTreeAddresses(uint32_t currentBaseAddr
                     nextValid = false;
                     node->setData(0, Qt::UserRole + 4, 0);
                 }
-            } else if (isInlineArrayItem(node)) {
+            } else if (isInlineArr) {
                 nextBase = resolved;
                 nextValid = true;
                 node->setData(0, Qt::UserRole + 4, 0);
@@ -1466,8 +1485,9 @@ void StructureHierarchyWidget::recalculateTreeAddresses(uint32_t currentBaseAddr
             if (meta) {
                 meta->setText(META_COL_VALUE, "N/A");
                 meta->setForeground(META_COL_VALUE, QColor(140, 140, 140));
+                meta->setBackground(META_COL_VALUE, QBrush());
             }
-            if (isInlineArrayItem(node)) {
+            if (isInlineArr) {
                 nextBase = resolved;
                 nextValid = true;
             } else {
@@ -1784,7 +1804,7 @@ bool StructureHierarchyWidget::collectDynamicArrayScopes(std::vector<Core::Scope
         if (targetBase == 0)
             return;
 
-        candidateScopes.push_back({ptrNode, targetBase, depth, false, 0});
+        candidateScopes.push_back({ptrNode, targetBase, depth, false, 0, true});
 
         for (int c = 0; c < ptrNode->childCount(); ++c) {
             QTreeWidgetItem* child = ptrNode->child(c);
@@ -1890,8 +1910,8 @@ std::optional<PointerPath> StructureHierarchyWidget::buildPathForDynamicScope(vo
 
 void StructureHierarchyWidget::gatherHighlights(std::unordered_map<uint32_t, Widgets::MemoryViewerWidget::HighlightInfo>& highlights,
                                                 std::vector<Widgets::MemoryViewerWidget::DefinedArrayInfo>& definedArrays,
-                                                uint32_t currentBaseAddress, bool rootArr, const std::vector<uint8_t>& snapshotMemory,
-                                                const QString& headerComment) {
+                                                std::vector<uint32_t>& vtableSlotAddrs, uint32_t currentBaseAddress, bool rootArr,
+                                                const std::vector<uint8_t>& snapshotMemory, const QString& headerComment) {
     if (!m_manager)
         return;
 
@@ -1903,6 +1923,14 @@ void StructureHierarchyWidget::gatherHighlights(std::unordered_map<uint32_t, Wid
                                                 : resolveNodeAddress(item, currentBaseAddress, snapshotMemory, rootArr);
         QTreeWidgetItem* meta = getTwinItem(item);
         bool inlineArr = isInlineArrayItem(item);
+        bool isPtr = isPointerItem(item);
+
+        if (isPtr && item->childCount() > 0 && !isArrayItem(item)) {
+            uint32_t derefBase = item->data(0, Qt::UserRole + 4).toUInt();
+            if (derefBase != 0) {
+                vtableSlotAddrs.push_back(derefBase);
+            }
+        }
 
         if (resolved != 0 && !inlineArr) {
             uint32_t nativeAddr = m_manager->unnormalizeAddress(QString::number(resolved, 16));
@@ -1920,8 +1948,9 @@ void StructureHierarchyWidget::gatherHighlights(std::unordered_map<uint32_t, Wid
             info.label = info.name + " (" + info.offset + ")";
             info.startAddress = nativeAddr;
             info.size = varSize;
-            info.isPointer = isPointerItem(item);
+            info.isPointer = isPtr;
             info.isChildOfActive = (activeItem && (item == activeItem || item->parent() == activeItem));
+            info.isProjected = false;
 
             // Resolve pointer mask following the 3 priority levels:
             // 1. Pointer-specific mask from node's size tag or description
@@ -1960,6 +1989,7 @@ void StructureHierarchyWidget::gatherHighlights(std::unordered_map<uint32_t, Wid
                 arrInfo.name = desc;
                 arrInfo.startAddress = targetBase;
                 arrInfo.size = arraySize;
+                arrInfo.stride = arrayStride;
                 arrInfo.endAddress = targetBase + arraySize - 1;
                 definedArrays.push_back(arrInfo);
             }
@@ -2004,6 +2034,7 @@ void StructureHierarchyWidget::gatherHighlights(std::unordered_map<uint32_t, Wid
                 info.size = varSize;
                 info.isPointer = isPointerItem(tmplNode);
                 info.isChildOfActive = true;
+                info.isProjected = true;
 
                 if (info.isPointer) {
                     uint32_t mask = extractMaskValueFromText(meta ? meta->text(META_COL_SIZE) : "");
@@ -2017,7 +2048,11 @@ void StructureHierarchyWidget::gatherHighlights(std::unordered_map<uint32_t, Wid
                 }
 
                 for (uint32_t b = 0; b < varSize; ++b) {
-                    highlights[nativeAddr + b] = info;
+                    // Never overwrite concrete documented highlights with projected template highlights
+                    auto existingIt = highlights.find(nativeAddr + b);
+                    if (existingIt == highlights.end() || existingIt->second.isProjected) {
+                        highlights[nativeAddr + b] = info;
+                    }
                 }
             }
 
@@ -2026,6 +2061,7 @@ void StructureHierarchyWidget::gatherHighlights(std::unordered_map<uint32_t, Wid
                 if (valOpt.has_value() && isValidPointerForNode(valOpt.value(), tmplNode)) {
                     uint32_t nextBase = m_manager->unnormalizeAddress(QString::number(valOpt.value(), 16));
                     if (nextBase != 0) {
+                        vtableSlotAddrs.push_back(nextBase);
                         for (int c = 0; c < tmplNode->childCount(); ++c) {
                             QTreeWidgetItem* child = tmplNode->child(c);
                             int32_t cOff = child->data(2, Qt::UserRole).isValid() ? child->data(2, Qt::UserRole).toInt()
@@ -2130,6 +2166,7 @@ void StructureHierarchyWidget::insertNodeInScope(QTreeWidgetItem* parentScope, i
 
     auto* leftItem = new QTreeWidgetItem();
     leftItem->setText(0, cleanDesc);
+    leftItem->setData(0, ROLE_LAST_VALID_NAME, cleanDesc);
     leftItem->setFlags(leftItem->flags() | Qt::ItemIsEditable);
 
     auto* rightItem = new QTreeWidgetItem();
@@ -2203,6 +2240,7 @@ void StructureHierarchyWidget::updateNodeDescription(QTreeWidgetItem* item, cons
 
     if (hierItem) {
         hierItem->setText(0, cleanDesc);
+        hierItem->setData(0, ROLE_LAST_VALID_NAME, cleanDesc);
     }
     if (metaItem) {
         metaItem->setText(META_COL_SIZE, sizeStr);
@@ -2517,10 +2555,71 @@ QString StructureHierarchyWidget::formatRetroAchievementsTrigger(QTreeWidgetItem
         }
     }
 
+    auto resolveFinalOperandPrefix = [&](QTreeWidgetItem* leafNode) -> QString {
+        if (!leafNode)
+            return "0x" + sizePrefix;
+        QTreeWidgetItem* metaLeaf = getTwinItem(leafNode);
+        QString tag = metaLeaf ? metaLeaf->text(META_COL_SIZE).trimmed().toLower() : "";
+        if (tag.isEmpty())
+            return "0x" + sizePrefix;
+
+        if (tag == "8-bit" || tag == "8bit" || tag == "byte")
+            return "0xH";
+        if (tag == "16-bit" || tag == "16bit" || tag == "short")
+            return "0x";
+        if (tag == "24-bit" || tag == "24bit")
+            return "0xW";
+        if (tag == "32-bit" || tag == "32bit" || tag == "dword" || tag.contains("pointer"))
+            return "0xX";
+        if (tag == "16-bit be")
+            return "0xI";
+        if (tag == "24-bit be")
+            return "0xJ";
+        if (tag == "32-bit be")
+            return "0xG";
+        if (tag == "float")
+            return "fF";
+        if (tag == "float be")
+            return "fB";
+        if (tag == "double32")
+            return "fH";
+        if (tag == "double32 be")
+            return "fI";
+        if (tag == "mbf32")
+            return "fM";
+        if (tag == "mbf32 le")
+            return "fL";
+        if (tag == "bit0")
+            return "0xM";
+        if (tag == "bit1")
+            return "0xN";
+        if (tag == "bit2")
+            return "0xO";
+        if (tag == "bit3")
+            return "0xP";
+        if (tag == "bit4")
+            return "0xQ";
+        if (tag == "bit5")
+            return "0xR";
+        if (tag == "bit6")
+            return "0xS";
+        if (tag == "bit7")
+            return "0xT";
+        if (tag == "lower4")
+            return "0xL";
+        if (tag == "upper4")
+            return "0xU";
+        if (tag == "bitcount")
+            return "0xK";
+        return "0x" + sizePrefix;
+    };
+
+    QString finalOpPrefix = resolveFinalOperandPrefix(lineage.back());
+
     // Case 1: Pure static memory variable with no pointer dereferencing involved
     if (isStatic && steps.empty()) {
         QString norm = m_manager->formatDisplayAddress(currentStaticAddr);
-        return QString("I:0x%1%2").arg(sizePrefix, norm.rightJustified(8, '0').toLower());
+        return QString("%1%2=1").arg(finalOpPrefix, norm.rightJustified(8, '0').toLower());
     }
 
     // Case 2 & 3: Pointer chain with one or more indirect hops
@@ -2539,7 +2638,7 @@ QString StructureHierarchyWidget::formatRetroAchievementsTrigger(QTreeWidgetItem
 
     if (accumulatedOffset != 0 || lineage.back()->childCount() == 0) {
         QString offStr = QString("%1").arg(accumulatedOffset, 8, 16, QChar('0')).toLower();
-        sb.append(QString("_0x%1%2=1").arg(sizePrefix, offStr));
+        sb.append(QString("_%1%2=1").arg(finalOpPrefix, offStr));
     }
 
     return sb;
@@ -2568,40 +2667,245 @@ void StructureHierarchyWidget::openSizeDropdown(QTreeWidgetItem* item, const QPo
     QMenu menu(this);
     menu.setObjectName("sizeDropdownMenu");
 
+    auto applyChoiceToSelection = [this](const QString& type) {
+        // Apply selected size across selection, safely skipping pointer and array nodes
+        QList<QTreeWidgetItem*> selected = m_structureTree->selectedItems();
+        if (selected.isEmpty()) {
+            if (auto* cur = m_structureTree->currentItem()) {
+                selected.append(cur);
+            }
+        }
+
+        int eligibleCount = 0;
+        for (auto* itm : selected) {
+            if (!isPointerItem(itm) && !isArrayItem(itm) && !isInlineArrayItem(itm)) {
+                eligibleCount++;
+            }
+        }
+        if (eligibleCount == 0)
+            return;
+
+        emit aboutToMutateTree("Change Size");
+        int updatedCount = 0;
+        for (auto* itm : selected) {
+            if (!isPointerItem(itm) && !isArrayItem(itm) && !isInlineArrayItem(itm)) {
+                QTreeWidgetItem* target = isTemplateInheritedItem(itm) ? getTemplateSourceItem(itm) : itm;
+                if (target) {
+                    applySizeToItem(target, type);
+                    updatedCount++;
+                }
+            }
+        }
+
+        if (updatedCount > 0) {
+            emit treeDataChanged();
+        }
+    };
+
     for (const auto& type : StandardRATypes) {
         QAction* act = menu.addAction(type);
         act->setCheckable(true);
         if (type.compare(currentSize, Qt::CaseInsensitive) == 0) {
             act->setChecked(true);
         }
+        connect(act, &QAction::triggered, this, [applyChoiceToSelection, type]() { applyChoiceToSelection(type); });
+    }
 
-        connect(act, &QAction::triggered, this, [this, type]() {
-            // Apply selected size across selection, safely skipping pointer nodes
-            QList<QTreeWidgetItem*> selected = m_structureTree->selectedItems();
-            if (selected.isEmpty()) {
-                if (auto* cur = m_structureTree->currentItem()) {
-                    selected.append(cur);
-                }
-            }
-
-            int updatedCount = 0;
-            for (auto* itm : selected) {
-                if (!isPointerItem(itm)) {
-                    QTreeWidgetItem* target = isTemplateInheritedItem(itm) ? getTemplateSourceItem(itm) : itm;
-                    if (target) {
-                        applySizeToItem(target, type);
-                        updatedCount++;
-                    }
-                }
-            }
-
-            if (updatedCount > 0) {
-                emit treeDataChanged();
-            }
-        });
+    menu.addSeparator();
+    QMenu* bitMenu = menu.addMenu("Bitfields / Nibbles");
+    for (const auto& bt : BitfieldRATypes) {
+        QAction* act = bitMenu->addAction(bt);
+        act->setCheckable(true);
+        if (bt.compare(currentSize, Qt::CaseInsensitive) == 0) {
+            act->setChecked(true);
+        }
+        connect(act, &QAction::triggered, this, [applyChoiceToSelection, bt]() { applyChoiceToSelection(bt); });
     }
 
     menu.exec(globalPos);
+}
+
+void StructureHierarchyWidget::openOffsetEditPopup(QTreeWidgetItem* item) {
+    if (!item)
+        return;
+    QTreeWidgetItem* hierItem = (item->treeWidget() == m_metadataTree) ? getTwinItem(item) : item;
+    if (!hierItem)
+        return;
+    if (isTemplateInheritedItem(hierItem)) {
+        emit statusMessageRequested("Inherited from array template — edit offset under the template node.");
+        return;
+    }
+
+    int32_t curOff = getNodeOffsetValue(hierItem);
+    QString initHex = "0x" + QString("%1").arg(std::abs(curOff), 2, 16, QChar('0')).toUpper();
+    if (curOff < 0)
+        initHex = "-" + initHex;
+
+    bool ok = false;
+    QString entered = QInputDialog::getText(this, "Edit Offset (Hex)", "Offset (Hex, e.g. 0x14, 0x08):", QLineEdit::Normal, initHex, &ok);
+    if (!ok)
+        return;
+
+    QString clean = entered.trimmed();
+    bool isNeg = clean.startsWith('-');
+    if (clean.startsWith('-') || clean.startsWith('+'))
+        clean = clean.mid(1);
+    if (clean.startsWith("0x", Qt::CaseInsensitive))
+        clean = clean.mid(2);
+
+    bool parseOk = false;
+    uint32_t absVal = clean.toUInt(&parseOk, 16);
+    if (!parseOk) {
+        QMessageBox::warning(this, "Invalid Offset", "Invalid offset format. Enter hexadecimal characters (0-9, A-F).");
+        return;
+    }
+
+    int32_t newOff = isNeg ? -static_cast<int32_t>(absVal) : static_cast<int32_t>(absVal);
+    if (newOff == curOff)
+        return;
+
+    bool isArrElem = hierItem->data(2, Qt::UserRole + 3).isValid() ? hierItem->data(2, Qt::UserRole + 3).toBool()
+                                                                   : hierItem->data(1, Qt::UserRole + 3).toBool();
+
+    // Check for sibling offset collisions
+    QTreeWidgetItem* parent = hierItem->parent();
+    int sibCount = parent ? parent->childCount() : m_structureTree->topLevelItemCount();
+    for (int i = 0; i < sibCount; ++i) {
+        QTreeWidgetItem* sib = parent ? parent->child(i) : m_structureTree->topLevelItem(i);
+        if (sib == hierItem || isTemplateInheritedItem(sib))
+            continue;
+        bool sibArrElem = sib->data(2, Qt::UserRole + 3).isValid() ? sib->data(2, Qt::UserRole + 3).toBool()
+                                                                   : sib->data(1, Qt::UserRole + 3).toBool();
+        if (getNodeOffsetValue(sib) == newOff && sibArrElem == isArrElem) {
+            QMessageBox::warning(this, "Offset Collision",
+                                 QString("Offset %10x%2 already exists in parent scope.")
+                                     .arg(newOff < 0 ? "-" : "+", QString("%1").arg(std::abs(newOff), 2, 16, QChar('0')).toUpper()));
+            return;
+        }
+    }
+
+    emit aboutToMutateTree("Edit Offset");
+
+    bool parentIsArrElem = parent && (parent->data(2, Qt::UserRole + 3).isValid() ? parent->data(2, Qt::UserRole + 3).toBool()
+                                                                                  : parent->data(1, Qt::UserRole + 3).toBool());
+    QString hexDigits = QString("%1").arg(std::abs(newOff), 2, 16, QChar('0')).toUpper();
+    QString displayOff;
+    if (isArrElem) {
+        displayOff = "|" + QString(newOff < 0 ? "-" : "") + "0x" + hexDigits;
+    } else if (parentIsArrElem) {
+        displayOff = "|+" + QString(newOff < 0 ? "-" : "") + "0x" + hexDigits;
+    } else {
+        displayOff = QString(newOff < 0 ? "-0x" : "+0x") + hexDigits;
+    }
+
+    hierItem->setData(1, Qt::UserRole, newOff);
+    hierItem->setData(2, Qt::UserRole, newOff);
+    if (QTreeWidgetItem* meta = getTwinItem(hierItem)) {
+        meta->setText(META_COL_OFFSET, displayOff);
+        meta->setData(1, Qt::UserRole, newOff);
+        meta->setData(2, Qt::UserRole, newOff);
+    }
+
+    emit treeDataChanged();
+}
+
+void StructureHierarchyWidget::setHexMode(bool enabled) {
+    m_hexMode = enabled;
+    if (m_hexModeCheck && m_hexModeCheck->isChecked() != enabled) {
+        m_hexModeCheck->blockSignals(true);
+        m_hexModeCheck->setChecked(enabled);
+        m_hexModeCheck->blockSignals(false);
+    }
+}
+
+bool StructureHierarchyWidget::isHexMode() const { return m_hexMode; }
+
+void StructureHierarchyWidget::setUndoRedoState(bool canUndo, bool canRedo) {
+    m_canUndo = canUndo;
+    m_canRedo = canRedo;
+}
+
+void StructureHierarchyWidget::updateActionButtonStates(bool hasEntry, bool hasViewerAddr) {
+    QList<QTreeWidgetItem*> selected = selectedItemsInOrder();
+    QTreeWidgetItem* cur = currentItem();
+    bool hasSel = (cur != nullptr);
+
+    bool canRemoveAny = false;
+    for (auto* itm : selected) {
+        if (!isTemplateInheritedItem(itm)) {
+            canRemoveAny = true;
+            break;
+        }
+    }
+
+    bool canEditDesc = hasSel && !isPointerItem(cur) && (cur->childCount() == 0 || isInlineArrayItem(cur));
+    bool canFollow = hasSel || hasViewerAddr;
+
+    m_addVariableBtn->setEnabled(hasEntry && hasViewerAddr);
+    m_addPointerBtn->setEnabled(hasEntry && hasViewerAddr);
+    m_followPointerBtn->setEnabled(canFollow);
+    m_descriptionsBtn->setEnabled(canEditDesc);
+    m_removeNodeBtn->setEnabled(canRemoveAny);
+}
+
+QString StructureHierarchyWidget::formatReadOnlyValue(uint32_t rawDword, uint32_t resolvedAddr, const QString& sizeTag, bool isPtr,
+                                                      const std::vector<uint8_t>& snapshotMemory) const {
+    if (isPtr) {
+        return QString("->%1").arg(rawDword, 8, 16, QChar('0')).toUpper();
+    }
+
+    QString tag = sizeTag.trimmed().toLower();
+    if (tag.contains("float")) {
+        if (m_hexMode) {
+            return "0x" + QString("%1").arg(rawDword, 8, 16, QChar('0')).toUpper();
+        }
+        uint32_t fRaw = rawDword;
+        if (tag.contains("be") && m_manager && m_manager->getRetroAchievementsPrefix() != "G") {
+            fRaw = ((fRaw & 0xFF) << 24) | ((fRaw & 0xFF00) << 8) | ((fRaw >> 8) & 0xFF00) | ((fRaw >> 24) & 0xFF);
+        }
+        float fVal = 0.0f;
+        std::memcpy(&fVal, &fRaw, sizeof(float));
+        QString out = QString::number(fVal, 'g', 6);
+        if (!out.contains('.') && !out.contains('e', Qt::CaseInsensitive) && out != "nan" && out != "inf" && out != "-inf") {
+            out += ".0";
+        }
+        return out;
+    }
+
+    bool isBE = (m_manager && m_manager->getRetroAchievementsPrefix() == "G") || tag.contains("be");
+    uint32_t val = rawDword;
+    int width = 8;
+    if (tag.startsWith("8-bit") || tag == "8bit" || tag == "byte" || tag.startsWith("bit") || tag == "lower4" || tag == "upper4") {
+        uint8_t byteVal = isBE ? static_cast<uint8_t>((rawDword >> 24) & 0xFFU) : static_cast<uint8_t>(rawDword & 0xFFU);
+        if (m_manager && !snapshotMemory.empty()) {
+            auto [normAddr, _] = m_manager->normalizeAddressForRead(resolvedAddr);
+            int64_t idx = m_manager->getIndexForStateDump(normAddr);
+            if (idx >= 0 && idx < static_cast<int64_t>(snapshotMemory.size())) {
+                byteVal = snapshotMemory[static_cast<size_t>(idx)];
+            }
+        }
+        if (tag == "lower4")
+            byteVal &= 0x0FU;
+        else if (tag == "upper4")
+            byteVal = (byteVal >> 4) & 0x0FU;
+        else if (tag.startsWith("bit") && tag.length() == 4 && tag[3].isDigit()) {
+            int bit = tag[3].digitValue();
+            return ((byteVal >> bit) & 1U) ? "1" : "0";
+        }
+        val = byteVal;
+        width = 2;
+    } else if (tag.startsWith("16-bit") || tag == "16bit" || tag == "short") {
+        val = isBE ? ((rawDword >> 16) & 0xFFFFU) : (rawDword & 0xFFFFU);
+        width = 4;
+    } else if (tag.startsWith("24-bit") || tag == "24bit") {
+        val = isBE ? ((rawDword >> 8) & 0xFFFFFFU) : (rawDword & 0xFFFFFFU);
+        width = 6;
+    }
+
+    if (m_hexMode) {
+        return "0x" + QString("%1").arg(val, width, 16, QChar('0')).toUpper();
+    }
+    return QString::number(val);
 }
 
 void StructureHierarchyWidget::applySizeToItem(QTreeWidgetItem* item, const QString& newSize) {
@@ -2630,27 +2934,32 @@ void StructureHierarchyWidget::onMetadataItemDoubleClicked(QTreeWidgetItem* item
             emit statusMessageRequested(QString("Pointer size is locked to active architecture (%1: %2)").arg(emuName, ptrDesc));
             return;
         }
+        if (isArrayItem(hierItem) || isInlineArrayItem(hierItem)) {
+            emit statusMessageRequested("Array dimensions are managed via Define Array / Code Note editor.");
+            return;
+        }
 
         QRect rect = m_metadataTree->visualItemRect(item);
         QPoint globalPos = m_metadataTree->viewport()->mapToGlobal(QPoint(rect.left(), rect.bottom()));
         openSizeDropdown(hierItem, globalPos);
+    } else if (column == META_COL_OFFSET) {
+        openOffsetEditPopup(hierItem);
     } else {
-        // Double-clicking Offset, Resolved RAM, or Pointer Val navigates in Memory Viewer
+        // Double-clicking Resolved RAM or Pointer Val navigates in Memory Viewer
         emit followPointerClicked();
     }
 }
 
 void StructureHierarchyWidget::onMetadataCustomContextMenu(const QPoint& pos) {
     QTreeWidgetItem* clickedItem = m_metadataTree->itemAt(pos);
-    if (!clickedItem)
-        return;
+    if (clickedItem) {
+        QTreeWidgetItem* hierItem = getTwinItem(clickedItem);
+        if (!hierItem)
+            hierItem = clickedItem;
 
-    QTreeWidgetItem* hierItem = getTwinItem(clickedItem);
-    if (!hierItem)
-        hierItem = clickedItem;
-
-    if (!m_structureTree->selectedItems().contains(hierItem)) {
-        m_structureTree->setCurrentItem(hierItem);
+        if (!m_structureTree->selectedItems().contains(hierItem)) {
+            m_structureTree->setCurrentItem(hierItem);
+        }
     }
 
     onTreeCustomContextMenu(m_structureTree->viewport()->mapFromGlobal(m_metadataTree->viewport()->mapToGlobal(pos)));
@@ -2658,15 +2967,44 @@ void StructureHierarchyWidget::onMetadataCustomContextMenu(const QPoint& pos) {
 
 void StructureHierarchyWidget::onTreeCustomContextMenu(const QPoint& pos) {
     auto* clickedItem = m_structureTree->itemAt(pos);
-    if (!clickedItem)
+
+    QMenu menu(this);
+
+    QAction* undoAct = menu.addAction(getThemeIcon(":/icons/undo.svg"), "Undo", this, &StructureHierarchyWidget::undoRequested);
+    undoAct->setShortcut(QKeySequence::Undo);
+    undoAct->setEnabled(m_canUndo);
+    QAction* redoAct = menu.addAction(getThemeIcon(":/icons/redo.svg"), "Redo", this, &StructureHierarchyWidget::redoRequested);
+    redoAct->setShortcut(QKeySequence::Redo);
+    redoAct->setEnabled(m_canRedo);
+
+    menu.addSeparator();
+    const bool hasItems = (m_structureTree->topLevelItemCount() > 0);
+    QAction* expandAllAct = menu.addAction("Expand All", this, [this]() {
+        m_isSyncingExpand = true;
+        m_structureTree->expandAll();
+        m_metadataTree->expandAll();
+        m_isSyncingExpand = false;
+    });
+    expandAllAct->setEnabled(hasItems);
+    QAction* collapseAllAct = menu.addAction("Collapse All", this, [this]() {
+        m_isSyncingExpand = true;
+        m_structureTree->collapseAll();
+        m_metadataTree->collapseAll();
+        m_isSyncingExpand = false;
+    });
+    collapseAllAct->setEnabled(hasItems);
+
+    if (!clickedItem) {
+        menu.exec(m_structureTree->viewport()->mapToGlobal(pos));
         return;
+    }
 
     // If clicked item is not part of current multi-selection, select it exclusively
     if (!m_structureTree->selectedItems().contains(clickedItem)) {
         m_structureTree->setCurrentItem(clickedItem);
     }
 
-    QMenu menu(this);
+    menu.addSeparator();
 
     // Standardized clipboard copy choices matching main results view
     auto* copyRaAct = menu.addAction(getThemeIcon(":/icons/copy_ra.svg"), "Copy as RetroAchievements Format", this,
@@ -2712,6 +3050,11 @@ void StructureHierarchyWidget::onTreeCustomContextMenu(const QPoint& pos) {
     }
 
     if (!isTemplateInheritedItem(clickedItem)) {
+        auto* renameAct = menu.addAction("Rename", this, [this, clickedItem]() { m_structureTree->editItem(clickedItem, 0); });
+        renameAct->setShortcut(QKeySequence(Qt::Key_F2));
+
+        menu.addAction("Edit Offset...", this, [this, clickedItem]() { openOffsetEditPopup(clickedItem); });
+
         auto* removeAct = menu.addAction(getThemeIcon(":/icons/delete.svg"), "Remove", this, &StructureHierarchyWidget::removeNodeClicked);
         removeAct->setProperty("iconPath", ":/icons/delete.svg");
     }
@@ -2720,11 +3063,23 @@ void StructureHierarchyWidget::onTreeCustomContextMenu(const QPoint& pos) {
 }
 
 void StructureHierarchyWidget::onTreeItemChanged(QTreeWidgetItem* item, int column) {
-    Q_UNUSED(item);
-    if (m_structureTree->signalsBlocked())
+    if (m_structureTree->signalsBlocked() || !item)
         return;
 
     if (column == 0) {
+        QString prevName = item->data(0, ROLE_LAST_VALID_NAME).toString();
+        QString newName = item->text(0).trimmed();
+        if (newName.isEmpty() || (!prevName.isEmpty() && newName == prevName)) {
+            m_structureTree->blockSignals(true);
+            item->setText(0, prevName);
+            m_structureTree->blockSignals(false);
+            return;
+        }
+        emit aboutToMutateTree("Rename Node");
+        m_structureTree->blockSignals(true);
+        item->setText(0, newName);
+        item->setData(0, ROLE_LAST_VALID_NAME, newName);
+        m_structureTree->blockSignals(false);
         emit treeDataChanged();
     }
 }

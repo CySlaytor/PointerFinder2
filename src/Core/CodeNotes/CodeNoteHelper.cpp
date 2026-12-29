@@ -10,7 +10,8 @@ using namespace PointerFinder2::DataModels;
 static const QMap<QChar, QString> SizeMap = {{' ', "16-bit"},   {'H', "8-bit"},     {'X', "32-bit"},    {'W', "24-bit"},
                                              {'M', "Bit0"},     {'N', "Bit1"},      {'O', "Bit2"},      {'P', "Bit3"},
                                              {'Q', "Bit4"},     {'R', "Bit5"},      {'S', "Bit6"},      {'T', "Bit7"},
-                                             {'K', "BitCount"}, {'G', "32-bit BE"}, {'I', "16-bit BE"}, {'J', "24-bit BE"}};
+                                             {'K', "BitCount"}, {'G', "32-bit BE"}, {'I', "16-bit BE"}, {'J', "24-bit BE"},
+                                             {'F', "Float"},    {'L', "Lower4"},    {'U', "Upper4"}};
 
 static QMap<QString, QChar> getReverseSizeMap() {
     QMap<QString, QChar> rev;
@@ -29,7 +30,8 @@ std::pair<std::vector<int32_t>, QString> CodeNoteHelper::parseTrigger(const QStr
 
     QStringList parts = trigger.split('_');
     QRegularExpression pointerRegex("^I:0x[A-Z]?([0-9a-fA-F]+)", QRegularExpression::CaseInsensitiveOption);
-    QRegularExpression finalOffsetRegex("(?:[A-Z]:)?[dpb~]?0x([A-Z])([0-9a-fA-F]+)", QRegularExpression::CaseInsensitiveOption);
+    QRegularExpression floatOffsetRegex("(?:[A-Z]:)?[dpb~]?f([FHBILM])0x([0-9a-fA-F]+)", QRegularExpression::CaseInsensitiveOption);
+    QRegularExpression finalOffsetRegex("(?:[A-Z]:)?[dpb~]?0x([A-Z]?)([0-9a-fA-F]+)", QRegularExpression::CaseInsensitiveOption);
 
     for (const QString& part : parts) {
         auto pMatch = pointerRegex.match(part);
@@ -41,11 +43,33 @@ std::pair<std::vector<int32_t>, QString> CodeNoteHelper::parseTrigger(const QStr
             continue;
         }
 
+        auto fltMatch = floatOffsetRegex.match(part);
+        if (fltMatch.hasMatch()) {
+            bool ok;
+            offsets.push_back(static_cast<int32_t>(fltMatch.captured(2).toLong(&ok, 16)));
+            QChar fCode = fltMatch.captured(1).at(0).toUpper();
+            if (fCode == 'F')
+                finalSize = "Float";
+            else if (fCode == 'B')
+                finalSize = "Float BE";
+            else if (fCode == 'H')
+                finalSize = "Double32";
+            else if (fCode == 'I')
+                finalSize = "Double32 BE";
+            else if (fCode == 'M')
+                finalSize = "MBF32";
+            else if (fCode == 'L')
+                finalSize = "MBF32 LE";
+            else
+                finalSize = "Float";
+            break;
+        }
+
         auto fMatch = finalOffsetRegex.match(part);
         if (fMatch.hasMatch()) {
             bool ok;
             offsets.push_back(static_cast<int32_t>(fMatch.captured(2).toLong(&ok, 16)));
-            QChar sizeChar = fMatch.captured(1).at(0).toUpper();
+            QChar sizeChar = fMatch.captured(1).isEmpty() ? QChar(' ') : fMatch.captured(1).at(0).toUpper();
             finalSize = SizeMap.value(sizeChar, "Unknown Size");
             break;
         }
@@ -89,7 +113,10 @@ QString CodeNoteHelper::generateTriggerFromCodeNote(const QString& codeNote, con
 
         QString sb;
         QString maskString = useMask ? "&536870911" : "";
-        sb.append(QString("I:0x%1%2%3").arg(pointerPrefix).arg(baseAddress.trimmed().remove("0x"), 8, '0').arg(maskString));
+        sb.append(QString("I:0x%1%2%3")
+                      .arg(pointerPrefix)
+                      .arg(baseAddress.trimmed().remove("0x", Qt::CaseInsensitive), 8, '0')
+                      .arg(maskString));
 
         static const auto reverseSizeMap = getReverseSizeMap();
         QChar sizeChar = reverseSizeMap.value(finalMemorySize, 'H');

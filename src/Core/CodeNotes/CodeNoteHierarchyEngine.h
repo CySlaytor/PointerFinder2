@@ -3,6 +3,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -28,13 +29,20 @@ class CodeNoteHierarchyEngine {
                                        bool indentDescriptions, const QString& headerComment = "", std::vector<bool> ancestorIsLast = {},
                                        int parentNestingLevel = 0, const QString& delimiterSuffix = "", bool autoPopulateTemplate = false,
                                        const QString& pointerTypeTemplate = "", const QString& indentPrefix = "",
-                                       int ancestorPipeLevel = -1);
+                                       const std::vector<int>& ancestorPipeLevels = {});
 
     static QString rebuildTextFromTree(const std::vector<std::shared_ptr<CodeNoteNode>>& nodes, int indentLevel, const QString& style,
                                        bool indentDescriptions, const QString& headerComment = "", std::vector<bool> ancestorIsLast = {},
                                        int parentNestingLevel = 0, const QString& delimiterSuffix = "", bool autoPopulateTemplate = false,
                                        const QString& pointerTypeTemplate = "", const QString& indentPrefix = "",
-                                       int ancestorPipeLevel = -1);
+                                       const std::vector<int>& ancestorPipeLevels = {});
+
+    static void parseSizeAndDescription(const QString& rawDesc, QString& outSize, QString& outCleanDesc);
+    static bool parseArrayDimensionsFromText(const QString& text, uint32_t& outTotalBytes, uint32_t& outStride);
+    static uint32_t extractMaskValueFromText(const QString& text);
+    static uint32_t resolveVarSizeFromTag(const QString& sizeTag);
+    static bool parseOffsetLine(const QString& content, QString& outRawOffsetToken, int32_t& outOffsetValue, bool& outIsArrayElement,
+                                bool& outIsArrayChild, QString& outDelimiter, QString& outDesc);
 };
 
 } // namespace PointerFinder2::Core
