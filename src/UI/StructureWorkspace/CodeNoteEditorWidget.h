@@ -45,6 +45,7 @@ class CodeNoteEditorWidget : public QWidget {
 
   private slots:
     void onCopyCodeNoteClicked();
+    void onEditorContextMenuRequested(const QPoint& pos);
 
   private:
     QPlainTextEdit* m_codeNoteTextEdit = nullptr;

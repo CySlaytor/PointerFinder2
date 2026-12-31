@@ -31,5 +31,12 @@
 		<file>icons/update.svg</file>
 		<file>icons/refresh.svg</file>
 		<file>icons/follow_pointer.svg</file>
+		<file>icons/cut.svg</file>
+		<file>icons/paste.svg</file>
+		<file>icons/select_all.svg</file>
+		<file>icons/expand_all.svg</file>
+		<file>icons/collapse_all.svg</file>
+		<file>icons/edit_offset.svg</file>
+		<file>icons/define_array.svg</file>
 	</qresource>
 </RCC>

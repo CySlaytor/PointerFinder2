@@ -7,6 +7,8 @@
 #include <QClipboard>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
+#include <QTextDocument>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -45,6 +47,7 @@ void CodeNoteEditorWidget::setupLayout() {
     m_codeNoteTextEdit->setFont(monoFont);
     m_codeNoteTextEdit->setPlaceholderText(
         "Code Note displays here. You can paste raw pointer chains or edit lines directly, then click 'Fix Hierarchy' to merge...");
+    m_codeNoteTextEdit->setContextMenuPolicy(Qt::CustomContextMenu);
     rightLayout->addWidget(m_codeNoteTextEdit, 1);
 
     // Hierarchy Controls Bar (positioned at bottom)
@@ -90,6 +93,7 @@ void CodeNoteEditorWidget::setupLayout() {
             emit textEdited();
         }
     });
+    connect(m_codeNoteTextEdit, &QWidget::customContextMenuRequested, this, &CodeNoteEditorWidget::onEditorContextMenuRequested);
 }
 
 QString CodeNoteEditorWidget::toPlainText() const { return m_codeNoteTextEdit ? m_codeNoteTextEdit->toPlainText() : QString(); }
@@ -184,6 +188,54 @@ void CodeNoteEditorWidget::onCopyCodeNoteClicked() {
         m_copyCodeNoteBtn->setText(origText);
         m_copyCodeNoteBtn->setEnabled(true);
     });
+}
+
+void CodeNoteEditorWidget::onEditorContextMenuRequested(const QPoint& pos) {
+    if (!m_codeNoteTextEdit)
+        return;
+
+    QMenu menu(this);
+    const bool readOnly = m_codeNoteTextEdit->isReadOnly();
+    const bool hasSelection = m_codeNoteTextEdit->textCursor().hasSelection();
+    const bool hasText = !m_codeNoteTextEdit->document()->isEmpty();
+
+    auto* undoAct = menu.addAction(getThemeIcon(":/icons/undo.svg"), "Undo", m_codeNoteTextEdit, &QPlainTextEdit::undo);
+    undoAct->setShortcut(QKeySequence::Undo);
+    undoAct->setEnabled(!readOnly && m_codeNoteTextEdit->document()->isUndoAvailable());
+
+    auto* redoAct = menu.addAction(getThemeIcon(":/icons/redo.svg"), "Redo", m_codeNoteTextEdit, &QPlainTextEdit::redo);
+    redoAct->setShortcut(QKeySequence::Redo);
+    redoAct->setEnabled(!readOnly && m_codeNoteTextEdit->document()->isRedoAvailable());
+
+    menu.addSeparator();
+
+    auto* cutAct = menu.addAction(getThemeIcon(":/icons/cut.svg"), "Cut", m_codeNoteTextEdit, &QPlainTextEdit::cut);
+    cutAct->setShortcut(QKeySequence::Cut);
+    cutAct->setEnabled(!readOnly && hasSelection);
+
+    auto* copyAct = menu.addAction(getThemeIcon(":/icons/copy.svg"), "Copy", m_codeNoteTextEdit, &QPlainTextEdit::copy);
+    copyAct->setShortcut(QKeySequence::Copy);
+    copyAct->setEnabled(hasSelection);
+
+    auto* pasteAct = menu.addAction(getThemeIcon(":/icons/paste.svg"), "Paste", m_codeNoteTextEdit, &QPlainTextEdit::paste);
+    pasteAct->setShortcut(QKeySequence::Paste);
+    pasteAct->setEnabled(!readOnly && m_codeNoteTextEdit->canPaste());
+
+    auto* deleteAct = menu.addAction(getThemeIcon(":/icons/delete.svg"), "Delete", this, [this]() {
+        QTextCursor cursor = m_codeNoteTextEdit->textCursor();
+        cursor.removeSelectedText();
+        m_codeNoteTextEdit->setTextCursor(cursor);
+    });
+    deleteAct->setShortcut(QKeySequence::Delete);
+    deleteAct->setEnabled(!readOnly && hasSelection);
+
+    menu.addSeparator();
+
+    auto* selectAllAct = menu.addAction(getThemeIcon(":/icons/select_all.svg"), "Select All", m_codeNoteTextEdit, &QPlainTextEdit::selectAll);
+    selectAllAct->setShortcut(QKeySequence::SelectAll);
+    selectAllAct->setEnabled(hasText);
+
+    menu.exec(m_codeNoteTextEdit->viewport()->mapToGlobal(pos));
 }
 
 } // namespace PointerFinder2::UI

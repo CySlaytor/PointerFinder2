@@ -2991,19 +2991,21 @@ void StructureHierarchyWidget::onTreeCustomContextMenu(const QPoint& pos) {
 
     menu.addSeparator();
     const bool hasItems = (m_structureTree->topLevelItemCount() > 0);
-    QAction* expandAllAct = menu.addAction("Expand All", this, [this]() {
+    QAction* expandAllAct = menu.addAction(getThemeIcon(":/icons/expand_all.svg"), "Expand All", this, [this]() {
         m_isSyncingExpand = true;
         m_structureTree->expandAll();
         m_metadataTree->expandAll();
         m_isSyncingExpand = false;
     });
+    expandAllAct->setProperty("iconPath", ":/icons/expand_all.svg");
     expandAllAct->setEnabled(hasItems);
-    QAction* collapseAllAct = menu.addAction("Collapse All", this, [this]() {
+    QAction* collapseAllAct = menu.addAction(getThemeIcon(":/icons/collapse_all.svg"), "Collapse All", this, [this]() {
         m_isSyncingExpand = true;
         m_structureTree->collapseAll();
         m_metadataTree->collapseAll();
         m_isSyncingExpand = false;
     });
+    collapseAllAct->setProperty("iconPath", ":/icons/collapse_all.svg");
     collapseAllAct->setEnabled(hasItems);
 
     if (!clickedItem) {
@@ -3042,9 +3044,10 @@ void StructureHierarchyWidget::onTreeCustomContextMenu(const QPoint& pos) {
 
     // Context menu option to add or edit value descriptions for non-pointer variables
     if (!isPointerItem(clickedItem)) {
-        auto* descAct = menu.addAction(getThemeIcon(":/icons/copy_note.svg"), "Value Descriptions... (D)", this,
+        auto* descAct = menu.addAction(getThemeIcon(":/icons/copy_note.svg"), "Value Descriptions...", this,
                                        &StructureHierarchyWidget::manageDescriptionsClicked);
         descAct->setProperty("iconPath", ":/icons/copy_note.svg");
+        descAct->setShortcut(QKeySequence(Qt::Key_D));
         menu.addSeparator();
     }
 
@@ -3056,19 +3059,27 @@ void StructureHierarchyWidget::onTreeCustomContextMenu(const QPoint& pos) {
         auto* followAct = menu.addAction(getThemeIcon(":/icons/follow_pointer.svg"), "Follow Pointer", this,
                                          &StructureHierarchyWidget::followPointerTargetRequested);
         followAct->setProperty("iconPath", ":/icons/follow_pointer.svg");
+        followAct->setShortcut(QKeySequence(Qt::Key_F));
         if (!isTemplateInheritedItem(clickedItem)) {
             menu.addSeparator();
         }
     }
 
     if (!isTemplateInheritedItem(clickedItem)) {
-        auto* renameAct = menu.addAction("Rename", this, [this, clickedItem]() { m_structureTree->editItem(clickedItem, 0); });
+        auto* renameAct = menu.addAction(getThemeIcon(":/icons/rename.svg"), "Rename", this, [this, clickedItem]() {
+            m_structureTree->editItem(clickedItem, 0);
+        });
+        renameAct->setProperty("iconPath", ":/icons/rename.svg");
         renameAct->setShortcut(QKeySequence(Qt::Key_F2));
 
-        menu.addAction("Edit Offset...", this, [this, clickedItem]() { openOffsetEditPopup(clickedItem); });
+        auto* editOffsetAct = menu.addAction(getThemeIcon(":/icons/edit_offset.svg"), "Edit Offset...", this, [this, clickedItem]() {
+            openOffsetEditPopup(clickedItem);
+        });
+        editOffsetAct->setProperty("iconPath", ":/icons/edit_offset.svg");
 
         auto* removeAct = menu.addAction(getThemeIcon(":/icons/delete.svg"), "Remove", this, &StructureHierarchyWidget::removeNodeClicked);
         removeAct->setProperty("iconPath", ":/icons/delete.svg");
+        removeAct->setShortcut(QKeySequence::Delete);
     }
 
     menu.exec(m_structureTree->viewport()->mapToGlobal(pos));

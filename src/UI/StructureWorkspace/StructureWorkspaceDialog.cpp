@@ -1638,10 +1638,12 @@ void StructureWorkspaceDialog::onMemoryViewerContextMenu(uint32_t address, const
     auto* addVarAct =
         menu.addAction(getThemeIcon(":/icons/bookmark_add.svg"), "Add Variable", this, &StructureWorkspaceDialog::onAddVariableClicked);
     addVarAct->setProperty("iconPath", ":/icons/bookmark_add.svg");
+    addVarAct->setShortcut(QKeySequence(Qt::Key_V));
 
     auto* addPtrAct =
         menu.addAction(getThemeIcon(":/icons/attach.svg"), "Add as Pointer", this, &StructureWorkspaceDialog::onAddPointerClicked);
     addPtrAct->setProperty("iconPath", ":/icons/attach.svg");
+    addPtrAct->setShortcut(QKeySequence(Qt::Key_P));
 
     uint32_t dwordVal = m_memoryViewer->readDwordAt(address);
     bool isPointer = (dwordVal != 0 && m_manager && m_manager->isValidPointerTarget(dwordVal));
@@ -1658,14 +1660,16 @@ void StructureWorkspaceDialog::onMemoryViewerContextMenu(uint32_t address, const
         }
     });
     followPtrAct->setProperty("iconPath", ":/icons/follow_pointer.svg");
+    followPtrAct->setShortcut(QKeySequence(Qt::Key_F));
     followPtrAct->setEnabled(isPointer);
 
     if (m_memoryViewer->hasRangeSelection() && m_memoryViewer->getRangeEnd() >= m_memoryViewer->getRangeStart()) {
         uint32_t span = m_memoryViewer->getRangeSpan();
         uint32_t rStart = m_memoryViewer->getRangeStart();
         uint32_t rEnd = m_memoryViewer->getRangeEnd();
-        menu.addAction(QString("Define Array (%1 bytes)...").arg(span), this,
-                       [this, rStart, rEnd, span]() { onDefineArrayRequested(rStart, rEnd, span); });
+        auto* defineArrayAct = menu.addAction(getThemeIcon(":/icons/define_array.svg"), QString("Define Array (%1 bytes)...").arg(span),
+                                              this, [this, rStart, rEnd, span]() { onDefineArrayRequested(rStart, rEnd, span); });
+        defineArrayAct->setProperty("iconPath", ":/icons/define_array.svg");
     }
 
     if (m_memoryViewer->isAddressDocumented(address)) {
@@ -1686,6 +1690,7 @@ void StructureWorkspaceDialog::onMemoryViewerContextMenu(uint32_t address, const
                 showStatusMessage(QString("Removed documentation at address 0x%1").arg(addrStr));
             });
             removeDocAct->setProperty("iconPath", ":/icons/delete.svg");
+            removeDocAct->setShortcut(QKeySequence::Delete);
         }
     }
 
