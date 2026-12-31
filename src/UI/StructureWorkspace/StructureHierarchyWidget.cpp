@@ -772,6 +772,13 @@ bool StructureHierarchyWidget::eventFilter(QObject* obj, QEvent* event) {
                 emit manageDescriptionsClicked();
                 return true;
             }
+            if (keyEvent->key() == Qt::Key_O && !(keyEvent->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
+                if (auto* cur = m_structureTree->currentItem()) {
+                    keyEvent->accept();
+                    openOffsetEditPopup(cur);
+                    return true;
+                }
+            }
         }
     }
     return QWidget::eventFilter(obj, event);
@@ -3076,6 +3083,7 @@ void StructureHierarchyWidget::onTreeCustomContextMenu(const QPoint& pos) {
             openOffsetEditPopup(clickedItem);
         });
         editOffsetAct->setProperty("iconPath", ":/icons/edit_offset.svg");
+        editOffsetAct->setShortcut(QKeySequence(Qt::Key_O));
 
         auto* removeAct = menu.addAction(getThemeIcon(":/icons/delete.svg"), "Remove", this, &StructureHierarchyWidget::removeNodeClicked);
         removeAct->setProperty("iconPath", ":/icons/delete.svg");
