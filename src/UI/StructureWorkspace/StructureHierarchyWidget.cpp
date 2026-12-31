@@ -5,15 +5,20 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QDir>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QRegularExpressionValidator>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
 #include <QStyledItemDelegate>
@@ -85,6 +90,109 @@ static const QStringList StandardRATypes = {
 
 static const QStringList BitfieldRATypes = {
     "Bit0", "Bit1", "Bit2", "Bit3", "Bit4", "Bit5", "Bit6", "Bit7", "Lower4", "Upper4", "BitCount"
+};
+
+// Compact modal dialog for editing one or more node offsets with persisted window position.
+class EditOffsetDialog : public QDialog {
+  public:
+    EditOffsetDialog(int itemCount, const QString& initialHex, QWidget* parent = nullptr) : QDialog(parent) {
+        setWindowTitle(itemCount > 1 ? QString("Edit Offset (Hex) - %1 items").arg(itemCount) : QString("Edit Offset (Hex)"));
+        setModal(true);
+        setFixedWidth(300);
+        setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
+
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(12, 10, 12, 10);
+        layout->setSpacing(8);
+        layout->setSizeConstraint(QLayout::SetFixedSize);
+
+        QString prompt = (itemCount > 1)
+                             ? QString("Apply offset to %1 selected entries (Hex, e.g. 0x14):").arg(itemCount)
+                             : QString("Offset (Hex, e.g. 0x14, 0x08):");
+        layout->addWidget(new QLabel(prompt, this));
+
+        m_offsetEdit = new QLineEdit(initialHex, this);
+        m_offsetEdit->setFont(QFont("Consolas", 10));
+        m_offsetEdit->setValidator(
+            new QRegularExpressionValidator(QRegularExpression(R"(^[\+\-]?(?:0[xX])?[0-9a-fA-F]*$)"), m_offsetEdit));
+        layout->addWidget(m_offsetEdit);
+
+        auto* btnLayout = new QHBoxLayout();
+        btnLayout->setSpacing(6);
+        auto* okBtn = new QPushButton("OK", this);
+        okBtn->setObjectName("okButton");
+        okBtn->setDefault(true);
+        auto* cancelBtn = new QPushButton("Cancel", this);
+        cancelBtn->setObjectName("cancelButton");
+        btnLayout->addStretch();
+        btnLayout->addWidget(okBtn);
+        btnLayout->addWidget(cancelBtn);
+        layout->addLayout(btnLayout);
+
+        connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);
+        connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
+        connect(m_offsetEdit, &QLineEdit::returnPressed, this, &QDialog::accept);
+
+        loadPositionSettings();
+        m_offsetEdit->setFocus();
+        m_offsetEdit->selectAll();
+    }
+
+    QString getOffsetText() const { return m_offsetEdit ? m_offsetEdit->text().trimmed() : QString(); }
+
+  protected:
+    void done(int r) override {
+        savePositionSettings();
+        QDialog::done(r);
+    }
+
+  private:
+    QLineEdit* m_offsetEdit = nullptr;
+
+    void loadPositionSettings() {
+        QString iniPath = QDir(QCoreApplication::applicationDirPath()).filePath("settings.ini");
+        QSettings settings(iniPath, QSettings::IniFormat);
+        settings.beginGroup("DialogPositions");
+        if (settings.contains("EditOffsetDialog")) {
+            QString val = settings.value("EditOffsetDialog").toString();
+            if (!val.startsWith("@ByteArray")) {
+                QStringList parts = val.split(',');
+                if (parts.size() >= 2) {
+                    bool okX = false, okY = false;
+                    int x = parts[0].trimmed().toInt(&okX);
+                    int y = parts[1].trimmed().toInt(&okY);
+                    if (okX && okY) {
+                        QPoint targetPos(x, y);
+                        QRect targetRect(targetPos, sizeHint());
+                        bool onScreen = false;
+                        for (QScreen* screen : QGuiApplication::screens()) {
+                            if (screen != nullptr && screen->availableGeometry().intersects(targetRect)) {
+                                onScreen = true;
+                                break;
+                            }
+                        }
+                        if (!onScreen && QGuiApplication::primaryScreen() != nullptr) {
+                            QRect avail = QGuiApplication::primaryScreen()->availableGeometry();
+                            int maxX = std::max(avail.left(), avail.right() - targetRect.width());
+                            int maxY = std::max(avail.top(), avail.bottom() - targetRect.height());
+                            targetPos = QPoint(std::clamp(targetPos.x(), avail.left(), maxX),
+                                               std::clamp(targetPos.y(), avail.top(), maxY));
+                        }
+                        move(targetPos);
+                    }
+                }
+            }
+        }
+        settings.endGroup();
+    }
+
+    void savePositionSettings() {
+        QString iniPath = QDir(QCoreApplication::applicationDirPath()).filePath("settings.ini");
+        QSettings settings(iniPath, QSettings::IniFormat);
+        settings.beginGroup("DialogPositions");
+        settings.setValue("EditOffsetDialog", QString("%1, %2").arg(pos().x()).arg(pos().y()));
+        settings.endGroup();
+    }
 };
 } // namespace
 
@@ -541,6 +649,11 @@ void StructureHierarchyWidget::setupLayout() {
                 twin->setSelected(true);
             }
         }
+        if (auto* curLeft = m_structureTree->currentItem()) {
+            if (auto* curTwin = getTwinItem(curLeft)) {
+                m_metadataTree->setCurrentItem(curTwin, 0, QItemSelectionModel::NoUpdate);
+            }
+        }
         m_metadataTree->blockSignals(false);
         m_isSyncingSelection = false;
         emit treeSelectionChanged();
@@ -554,6 +667,11 @@ void StructureHierarchyWidget::setupLayout() {
         for (auto* item : m_metadataTree->selectedItems()) {
             if (auto* twin = getTwinItem(item)) {
                 twin->setSelected(true);
+            }
+        }
+        if (auto* curMeta = m_metadataTree->currentItem()) {
+            if (auto* curTwin = getTwinItem(curMeta)) {
+                m_structureTree->setCurrentItem(curTwin, 0, QItemSelectionModel::NoUpdate);
             }
         }
         m_structureTree->blockSignals(false);
@@ -772,8 +890,17 @@ bool StructureHierarchyWidget::eventFilter(QObject* obj, QEvent* event) {
                 emit manageDescriptionsClicked();
                 return true;
             }
-            if (keyEvent->key() == Qt::Key_O && !(keyEvent->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
-                if (auto* cur = m_structureTree->currentItem()) {
+            if (keyEvent->key() == Qt::Key_E && !(keyEvent->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
+                QTreeWidgetItem* cur = (obj == m_metadataTree && m_metadataTree->currentItem())
+                                           ? getTwinItem(m_metadataTree->currentItem())
+                                           : m_structureTree->currentItem();
+                if (!cur) {
+                    auto sel = selectedItemsInOrder();
+                    if (!sel.isEmpty()) {
+                        cur = sel.first();
+                    }
+                }
+                if (cur) {
                     keyEvent->accept();
                     openOffsetEditPopup(cur);
                     return true;
@@ -2750,22 +2877,41 @@ void StructureHierarchyWidget::openOffsetEditPopup(QTreeWidgetItem* item) {
     QTreeWidgetItem* hierItem = (item->treeWidget() == m_metadataTree) ? getTwinItem(item) : item;
     if (!hierItem)
         return;
-    if (isTemplateInheritedItem(hierItem)) {
-        emit statusMessageRequested("Inherited from array template — edit offset under the template node.");
+
+    QList<QTreeWidgetItem*> selected = selectedItemsInOrder();
+    if (!selected.contains(hierItem)) {
+        selected.clear();
+        selected.append(hierItem);
+    }
+
+    QList<QTreeWidgetItem*> targets;
+    bool skippedInherited = false;
+    for (auto* itm : selected) {
+        if (isTemplateInheritedItem(itm)) {
+            skippedInherited = true;
+            continue;
+        }
+        targets.append(itm);
+    }
+
+    if (targets.isEmpty()) {
+        if (skippedInherited) {
+            emit statusMessageRequested("Inherited from array template — edit offset under the template node.");
+        }
         return;
     }
 
-    int32_t curOff = getNodeOffsetValue(hierItem);
+    QTreeWidgetItem* refItem = targets.contains(hierItem) ? hierItem : targets.first();
+    int32_t curOff = getNodeOffsetValue(refItem);
     QString initHex = "0x" + QString("%1").arg(std::abs(curOff), 2, 16, QChar('0')).toUpper();
     if (curOff < 0)
         initHex = "-" + initHex;
 
-    bool ok = false;
-    QString entered = QInputDialog::getText(this, "Edit Offset (Hex)", "Offset (Hex, e.g. 0x14, 0x08):", QLineEdit::Normal, initHex, &ok);
-    if (!ok)
+    EditOffsetDialog dialog(targets.size(), initHex, this);
+    if (dialog.exec() != QDialog::Accepted)
         return;
 
-    QString clean = entered.trimmed();
+    QString clean = dialog.getOffsetText();
     bool isNeg = clean.startsWith('-');
     if (clean.startsWith('-') || clean.startsWith('+'))
         clean = clean.mid(1);
@@ -2780,52 +2926,72 @@ void StructureHierarchyWidget::openOffsetEditPopup(QTreeWidgetItem* item) {
     }
 
     int32_t newOff = isNeg ? -static_cast<int32_t>(absVal) : static_cast<int32_t>(absVal);
-    if (newOff == curOff)
+
+    bool anyDifferent = false;
+    for (auto* target : targets) {
+        if (getNodeOffsetValue(target) != newOff) {
+            anyDifferent = true;
+            break;
+        }
+    }
+    if (!anyDifferent)
         return;
 
-    bool isArrElem = hierItem->data(2, Qt::UserRole + 3).isValid() ? hierItem->data(2, Qt::UserRole + 3).toBool()
-                                                                   : hierItem->data(1, Qt::UserRole + 3).toBool();
-
     // Check for sibling offset collisions
-    QTreeWidgetItem* parent = hierItem->parent();
-    int sibCount = parent ? parent->childCount() : m_structureTree->topLevelItemCount();
-    for (int i = 0; i < sibCount; ++i) {
-        QTreeWidgetItem* sib = parent ? parent->child(i) : m_structureTree->topLevelItem(i);
-        if (sib == hierItem || isTemplateInheritedItem(sib))
-            continue;
-        bool sibArrElem = sib->data(2, Qt::UserRole + 3).isValid() ? sib->data(2, Qt::UserRole + 3).toBool()
-                                                                   : sib->data(1, Qt::UserRole + 3).toBool();
-        if (getNodeOffsetValue(sib) == newOff && sibArrElem == isArrElem) {
-            QMessageBox::warning(this, "Offset Collision",
-                                 QString("Offset %10x%2 already exists in parent scope.")
-                                     .arg(newOff < 0 ? "-" : "+", QString("%1").arg(std::abs(newOff), 2, 16, QChar('0')).toUpper()));
-            return;
+    if (targets.size() == 1) {
+        QTreeWidgetItem* single = targets.first();
+        bool isArrElem = single->data(2, Qt::UserRole + 3).isValid() ? single->data(2, Qt::UserRole + 3).toBool()
+                                                                     : single->data(1, Qt::UserRole + 3).toBool();
+        QTreeWidgetItem* parent = single->parent();
+        int sibCount = parent ? parent->childCount() : m_structureTree->topLevelItemCount();
+        for (int i = 0; i < sibCount; ++i) {
+            QTreeWidgetItem* sib = parent ? parent->child(i) : m_structureTree->topLevelItem(i);
+            if (sib == single || isTemplateInheritedItem(sib))
+                continue;
+            bool sibArrElem = sib->data(2, Qt::UserRole + 3).isValid() ? sib->data(2, Qt::UserRole + 3).toBool()
+                                                                       : sib->data(1, Qt::UserRole + 3).toBool();
+            if (getNodeOffsetValue(sib) == newOff && sibArrElem == isArrElem) {
+                QMessageBox::warning(this, "Offset Collision",
+                                     QString("Offset %10x%2 already exists in parent scope.")
+                                         .arg(newOff < 0 ? "-" : "+", QString("%1").arg(std::abs(newOff), 2, 16, QChar('0')).toUpper()));
+                return;
+            }
         }
     }
 
-    emit aboutToMutateTree("Edit Offset");
+    emit aboutToMutateTree(targets.size() > 1 ? "Edit Offsets" : "Edit Offset");
 
-    bool parentIsArrElem = parent && (parent->data(2, Qt::UserRole + 3).isValid() ? parent->data(2, Qt::UserRole + 3).toBool()
-                                                                                  : parent->data(1, Qt::UserRole + 3).toBool());
     QString hexDigits = QString("%1").arg(std::abs(newOff), 2, 16, QChar('0')).toUpper();
-    QString displayOff;
-    if (isArrElem) {
-        displayOff = "|" + QString(newOff < 0 ? "-" : "") + "0x" + hexDigits;
-    } else if (parentIsArrElem) {
-        displayOff = "|+" + QString(newOff < 0 ? "-" : "") + "0x" + hexDigits;
-    } else {
-        displayOff = QString(newOff < 0 ? "-0x" : "+0x") + hexDigits;
-    }
+    for (auto* target : targets) {
+        bool isArrElem = target->data(2, Qt::UserRole + 3).isValid() ? target->data(2, Qt::UserRole + 3).toBool()
+                                                                     : target->data(1, Qt::UserRole + 3).toBool();
+        QTreeWidgetItem* parent = target->parent();
+        bool parentIsArrElem = parent && (parent->data(2, Qt::UserRole + 3).isValid() ? parent->data(2, Qt::UserRole + 3).toBool()
+                                                                                      : parent->data(1, Qt::UserRole + 3).toBool());
+        QString displayOff;
+        if (isArrElem) {
+            displayOff = "|" + QString(newOff < 0 ? "-" : "") + "0x" + hexDigits;
+        } else if (parentIsArrElem) {
+            displayOff = "|+" + QString(newOff < 0 ? "-" : "") + "0x" + hexDigits;
+        } else {
+            displayOff = QString(newOff < 0 ? "-0x" : "+0x") + hexDigits;
+        }
 
-    hierItem->setData(1, Qt::UserRole, newOff);
-    hierItem->setData(2, Qt::UserRole, newOff);
-    if (QTreeWidgetItem* meta = getTwinItem(hierItem)) {
-        meta->setText(META_COL_OFFSET, displayOff);
-        meta->setData(1, Qt::UserRole, newOff);
-        meta->setData(2, Qt::UserRole, newOff);
+        target->setData(1, Qt::UserRole, newOff);
+        target->setData(2, Qt::UserRole, newOff);
+        if (QTreeWidgetItem* meta = getTwinItem(target)) {
+            meta->setText(META_COL_OFFSET, displayOff);
+            meta->setData(1, Qt::UserRole, newOff);
+            meta->setData(2, Qt::UserRole, newOff);
+        }
     }
 
     emit treeDataChanged();
+    if (targets.size() > 1) {
+        emit statusMessageRequested(QString("Updated offset to %10x%2 for %3 entries.")
+                                        .arg(newOff < 0 ? "-" : "+", hexDigits)
+                                        .arg(targets.size()));
+    }
 }
 
 void StructureHierarchyWidget::setHexMode(bool enabled) {
@@ -2857,7 +3023,13 @@ void StructureHierarchyWidget::updateActionButtonStates(bool hasEntry, bool hasV
         }
     }
 
-    bool canEditDesc = hasSel && !isPointerItem(cur) && (cur->childCount() == 0 || isInlineArrayItem(cur));
+    bool canEditDesc = false;
+    for (auto* itm : selected) {
+        if (!isPointerItem(itm) && (itm->childCount() == 0 || isInlineArrayItem(itm))) {
+            canEditDesc = true;
+            break;
+        }
+    }
     bool canFollow = hasSel || hasViewerAddr;
 
     m_addVariableBtn->setEnabled(hasEntry && hasViewerAddr);
@@ -3050,7 +3222,16 @@ void StructureHierarchyWidget::onTreeCustomContextMenu(const QPoint& pos) {
     menu.addSeparator();
 
     // Context menu option to add or edit value descriptions for non-pointer variables
-    if (!isPointerItem(clickedItem)) {
+    bool anyDescEligible = !isPointerItem(clickedItem);
+    if (!anyDescEligible) {
+        for (auto* itm : selectedItemsInOrder()) {
+            if (!isPointerItem(itm)) {
+                anyDescEligible = true;
+                break;
+            }
+        }
+    }
+    if (anyDescEligible) {
         auto* descAct = menu.addAction(getThemeIcon(":/icons/copy_note.svg"), "Value Descriptions...", this,
                                        &StructureHierarchyWidget::manageDescriptionsClicked);
         descAct->setProperty("iconPath", ":/icons/copy_note.svg");
@@ -3083,7 +3264,7 @@ void StructureHierarchyWidget::onTreeCustomContextMenu(const QPoint& pos) {
             openOffsetEditPopup(clickedItem);
         });
         editOffsetAct->setProperty("iconPath", ":/icons/edit_offset.svg");
-        editOffsetAct->setShortcut(QKeySequence(Qt::Key_O));
+        editOffsetAct->setShortcut(QKeySequence(Qt::Key_E));
 
         auto* removeAct = menu.addAction(getThemeIcon(":/icons/delete.svg"), "Remove", this, &StructureHierarchyWidget::removeNodeClicked);
         removeAct->setProperty("iconPath", ":/icons/delete.svg");

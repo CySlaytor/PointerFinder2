@@ -2516,40 +2516,69 @@ void StructureWorkspaceDialog::onAddPointerClicked() {
 }
 
 void StructureWorkspaceDialog::onManageDescriptionsClicked() {
+    QList<QTreeWidgetItem*> selected = m_hierarchyWidget->selectedItemsInOrder();
     auto* current = m_hierarchyWidget->currentItem();
-    if (!current) {
+    if (selected.isEmpty() && current) {
+        selected.append(current);
+    }
+    if (selected.isEmpty()) {
         showStatusMessage("Please select a variable in the Structure Hierarchy.");
         return;
     }
 
-    QTreeWidgetItem* targetItem = m_hierarchyWidget->isTemplateInheritedItem(current)
-                                      ? m_hierarchyWidget->getTemplateSourceItem(current)
-                                      : current;
-    if (!targetItem) {
-        showStatusMessage("Please select a variable in the Structure Hierarchy.");
-        return;
+    QList<QTreeWidgetItem*> targetItems;
+    for (auto* item : selected) {
+        QTreeWidgetItem* targetItem = m_hierarchyWidget->isTemplateInheritedItem(item)
+                                          ? m_hierarchyWidget->getTemplateSourceItem(item)
+                                          : item;
+        if (!targetItem || targetItems.contains(targetItem))
+            continue;
+
+        auto* meta = static_cast<QTreeWidgetItem*>(targetItem->data(0, Qt::UserRole + 10).value<void*>());
+        QString sizeTag = meta ? meta->text(StructureHierarchyWidget::META_COL_SIZE) : "8-bit";
+
+        if (targetItem->childCount() > 0 || targetItem->text(0).contains("Pointer", Qt::CaseInsensitive) ||
+            sizeTag.contains("Pointer", Qt::CaseInsensitive)) {
+            continue;
+        }
+        targetItems.append(targetItem);
     }
 
-    auto* meta = static_cast<QTreeWidgetItem*>(targetItem->data(0, Qt::UserRole + 10).value<void*>());
-    QString sizeTag = meta ? meta->text(StructureHierarchyWidget::META_COL_SIZE) : "8-bit";
-
-    if (targetItem->childCount() > 0 || targetItem->text(0).contains("Pointer", Qt::CaseInsensitive) ||
-        sizeTag.contains("Pointer", Qt::CaseInsensitive)) {
+    if (targetItems.isEmpty()) {
         showStatusMessage("Value descriptions can only be attached to variables, not pointers.");
         return;
     }
 
-    QStringList initialNotes = targetItem->data(0, Qt::UserRole + 2).toStringList();
+    QTreeWidgetItem* refItem = targetItems.first();
+    if (current) {
+        QTreeWidgetItem* curTarget = m_hierarchyWidget->isTemplateInheritedItem(current)
+                                         ? m_hierarchyWidget->getTemplateSourceItem(current)
+                                         : current;
+        if (curTarget && targetItems.contains(curTarget)) {
+            refItem = curTarget;
+        }
+    }
 
-    EditValueDescriptionsDialog dialog(targetItem->text(0), initialNotes, this);
+    QString labelName = (targetItems.size() > 1) ? QString("%1 variables").arg(targetItems.size()) : refItem->text(0);
+    QStringList initialNotes = refItem->data(0, Qt::UserRole + 2).toStringList();
+
+    EditValueDescriptionsDialog dialog(labelName, initialNotes, this);
     if (dialog.exec() == QDialog::Accepted) {
         pushUndoSnapshot("Edit Value Descriptions", m_currentBaseAddress, m_canonicalNoteText);
         QStringList updatedDescriptions = dialog.getDescriptions();
-        targetItem->setData(0, Qt::UserRole + 2, updatedDescriptions);
-        targetItem->setToolTip(0, updatedDescriptions.join("\n"));
+        for (auto* targetItem : targetItems) {
+            targetItem->setData(0, Qt::UserRole + 2, updatedDescriptions);
+            targetItem->setToolTip(0, updatedDescriptions.join("\n"));
+        }
 
         onTreeDataChanged();
-        showStatusMessage(QString("Updated %1 value description(s) for '%2'").arg(updatedDescriptions.size()).arg(targetItem->text(0)));
+        if (targetItems.size() > 1) {
+            showStatusMessage(QString("Updated %1 value description(s) across %2 variable(s).")
+                                  .arg(updatedDescriptions.size())
+                                  .arg(targetItems.size()));
+        } else {
+            showStatusMessage(QString("Updated %1 value description(s) for '%2'").arg(updatedDescriptions.size()).arg(refItem->text(0)));
+        }
     }
 }
 
