@@ -154,6 +154,7 @@ class MainWindow : public QMainWindow {
     void setUIStateDetached();
     void switchToScanUI(bool scanningActive, const QString& customMessage = "");
     void updateStatus(const QString& status);
+    void updateWindowTitle(const QString& customContext = QString());
     void parseCommandLineArgs(const QStringList& args);
     void autoAttachOnRestart(uint32_t pid, const QString& targetName);
 

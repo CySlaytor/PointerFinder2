@@ -17,6 +17,7 @@ struct DetectedEmulatorInstance {
 class ProcessScanner {
   public:
     static std::vector<DetectedEmulatorInstance> scanForRunningEmulators();
+    static QString getWindowTitleForProcess(uint32_t processId);
 };
 
 } // namespace PointerFinder2::Core

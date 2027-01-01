@@ -98,6 +98,8 @@ std::vector<QString> getLoadedModuleNames(DWORD pid) {
 
 namespace PointerFinder2::Core {
 
+QString ProcessScanner::getWindowTitleForProcess(uint32_t processId) { return getWindowTitleOfProcess(processId); }
+
 std::vector<DetectedEmulatorInstance> ProcessScanner::scanForRunningEmulators() {
     std::vector<DetectedEmulatorInstance> found;
     HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

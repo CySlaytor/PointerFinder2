@@ -73,7 +73,7 @@ QString NormalizeVersionTag(const QString& version) {
 const QString CURRENT_VERSION = VERSION_STRING;
 
 MainWindow::MainWindow(const QStringList& args, QWidget* parent) : QMainWindow(parent) {
-    setWindowTitle("Pointer Finder 2.0");
+    updateWindowTitle();
     resize(980, 600);
     setMinimumSize(640, 480);
 
@@ -483,9 +483,8 @@ bool MainWindow::performAttachment(const EmulatorProfile& profile, uint32_t proc
         m_arrayDetectionWidget->setEmulatorManager(m_currentManager.get());
 
         QString emuName = m_currentManager->getEmulatorName();
-        QString windowTitle = m_currentManager->getEmulatorName();
 
-        setWindowTitle(QString("Pointer Finder 2.0 - [%1]").arg(windowTitle));
+        updateWindowTitle();
         updateStatus(QString("Attached to %1 (PID: %2)").arg(emuName).arg(processId));
 
         m_baseAddressLabel->setText(QString("%1 Base (PC): %2")
@@ -537,7 +536,7 @@ void MainWindow::detachAndReset() {
 }
 
 void MainWindow::setUIStateDetached() {
-    setWindowTitle("Pointer Finder 2.0");
+    updateWindowTitle();
     updateStatus("Not Attached");
     m_baseAddressLabel->clear();
     m_resultCountLabel->setVisible(false);
@@ -575,10 +574,33 @@ void MainWindow::switchToScanUI(bool scanningActive, const QString& customMessag
 
 void MainWindow::updateStatus(const QString& status) { m_statusLabel->setText(QString("Status: %1").arg(status)); }
 
+void MainWindow::updateWindowTitle(const QString& customContext) {
+    const QString baseTitle = QString("Pointer Finder v%1").arg(NormalizeVersionTag(CURRENT_VERSION));
+    QString title = baseTitle;
+
+    if (!customContext.isEmpty()) {
+        title = QString("%1 [%2]").arg(baseTitle, customContext);
+    } else if (m_currentManager && m_currentManager->isAttached()) {
+        const QString emuName = m_currentManager->getEmulatorName();
+        const QString headerName = ProcessScanner::getWindowTitleForProcess(m_currentManager->getProcessId()).trimmed();
+        if (!headerName.isEmpty() && headerName.compare(emuName, Qt::CaseInsensitive) != 0) {
+            title = QString("%1 [%2 - %3]").arg(baseTitle, emuName, headerName);
+        } else {
+            title = QString("%1 [%2]").arg(baseTitle, emuName);
+        }
+    }
+
+    if (windowTitle() != title) {
+        setWindowTitle(title);
+    }
+}
+
 void MainWindow::onProcessMonitorTick() {
     if (m_currentManager && m_currentManager->isAttached()) {
         if (!m_currentManager->isProcessRunning()) {
             detachAndReset();
+        } else {
+            updateWindowTitle();
         }
     }
 }
@@ -753,7 +775,7 @@ void MainWindow::onLoadSessionClicked() {
             m_activeProfile = prof;
             m_currentManager = m_activeProfile->managerFactory();
             setUIStateDetached();
-            setWindowTitle("Pointer Finder 2.0 - [Loaded Session]");
+            updateWindowTitle("Loaded Session");
 
             auto* attachAct = findChild<QAction*>("menuAttach");
             if (attachAct) {
