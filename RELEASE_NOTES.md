@@ -1,129 +1,47 @@
-# Pointer Finder 2.0
+# Pointer Finder v2.2.0 - Release Notes
 
-![Language](https://img.shields.io/badge/Language-C%2B%2B17-blue)
-![Framework](https://img.shields.io/badge/Framework-Qt6-green)
-![Platform](https://img.shields.io/badge/Platform-Windows-lightgray)
-
-A native C++ pointer scanning and reverse engineering utility built with Qt6, designed for game data discovery, structure mapping, and RetroAchievements development.
-
-<img width="769" height="602" alt="attach01" src="https://github.com/user-attachments/assets/d4024816-b1ca-44ac-b346-f8cde498ae04" />
+This version brings major workflow improvements to the **Dissect Structure Workspace**, including undo/redo history, live value decoding, change flashing on RAM refresh, a dedicated array definition dialog and full-note searching, along with expandable scan slots and trigger converter updates.
 
 ---
 
-## Supported Emulators
+## What's New
 
-- **PCSX2** (PlayStation 2)
-- **DuckStation** (PlayStation 1)
-- **Dolphin** (GameCube & Wii — MEM1 + MEM2)
-- **PPSSPP** (PlayStation Portable)
-- **RALibretro / Standalone Flycast** (Sega Dreamcast)
-- **RALibretro** (Game Boy Advance via mGBA, Nintendo DS via melonDS / DeSmuME)
+### Dissect Structure Workspace
+- **Undo & Redo (`Ctrl+Z` / `Ctrl+Y`)**: Added up to 64 steps of undo/redo history for structure edits, including adding or editing variables and pointers, renaming, changing offsets or sizes, editing value descriptions, defining arrays, removing nodes, and fixing hierarchy. Also accessible from the tree's right-click menu.
+- **Unsaved Change Tracking & Batch Saving**: Edits made in the Structure Hierarchy or Code Note panel now stay in memory when switching between addresses, so you won't lose work while browsing other notes. Unsaved notes are marked with `* Unsaved` above the editor and highlighted in amber with an asterisk (`*`) in the address dropdown. Clicking **Save to User.txt** (`Ctrl+S`) saves all pending changes together.
+- **Value Display & Hex Toggle**: The **Pointer Val** column in the Structure Hierarchy now decodes values according to each variable's type (8-bit, 16-bit, 24-bit, 32-bit, Float, Bit0–Bit7, Lower4, Upper4) and shows pointers as `->XXXXXXXX`. A new **Hex** checkbox lets you switch variable values between hexadecimal and decimal.
+- **Snapshot Change Highlighting**: Clicking **Refresh RAM** now keeps your current scroll position, selection, and navigation history in the Memory Viewer, and briefly flashes changed bytes in green in both the Memory Viewer and the Structure Hierarchy.
+- **Read-Only Unicode Tree Preview**: Since Unicode formatting is experimental, checking **Unicode Tree** now switches the Code Note panel to a live, read-only `(Preview Only)` view with box-drawing characters without altering your underlying `+` code note. Unchecking it returns to your editable note, and toggling **Indent Descriptions** updates the output right away.
+- **Full-Note Search**: The search box next to **Dissect Address** now searches across the full text of each note, including nested field names, sizes, and value descriptions, in addition to the header and hex address. Its tooltip shows how many notes match.
+- **Define Array Dialog**: Selecting a byte range (`Shift + Click` or `Shift + Arrows`) and defining an array now opens a dialog where you can set the offset or base address, total bytes, element stride (with `Flat`, `4 B`, `8 B`, `16 B`, and `32 B` presets), array name, and whether it is an inline array or a pointer to an array, along with a live preview. Defining an inline array over an existing field keeps that field at `+0x00` inside the array.
+- **VTable & Pointer Hover Hints**: Likely VTable / pointer slots at the start of documented pointer targets are now highlighted in green in the Memory Viewer, and hovering over any valid pointer address in RAM shows its target (`Target -> 0x... (Double-click / F to follow)`). Array tooltips also display the element number and offset within the element.
+- **Offset Editing (`E`) & Bitfield Sizes**: Added an **Edit Offset** dialog (press `E` or right-click) to change the hex offset of one or more selected items, and added a **Bitfields / Nibbles** submenu (`Bit0`–`Bit7`, `Lower4`, `Upper4`, `BitCount`) when double-clicking the Size column.
 
----
-
-## Features
-
-- **State-Based Differential Scanning:**
-  - Capture up to 10 memory dumps ("states") at different execution points (e.g., Title Screen, Level 1, Level 2) using the **+1 Slot** control.
-  - Uses reverse Breadth-First Search (BFS) to find stable, multi-level pointer paths that remain valid across every state.
-  - Includes **Dynamic Static Detection** mode for architectures with floating/relocated memory bases (e.g., GBA).
-
-- **Dissect Structure Workspace (`Ctrl+M`):**
-  - Integrated 3-pane structure editor and virtualized memory viewer built like the PCSX2 Debugger Memory View.
-  - **Live Code Note Sync & Undo/Redo**: Edit notes visually in the hierarchy tree or as raw text with 64-step undo/redo (`Ctrl+Z` / `Ctrl+Y`), unsaved-change tracking, and a read-only Unicode Tree preview mode.
-  - **RetroAchievements Storage Integration**: Loads `<GameID>-Notes.json` (server baseline), filters across full note contents and enums, and batch-saves overrides to `<GameID>-User.txt`.
-  - **Context-Aware Memory Highlighting**: Highlights array boundaries, parent scopes, documented variables, VTable/pointer candidates, snapshot-diff byte changes on refresh, and bitmask-aware pointer nibbles.
-  - **Live Value Decoding**: Decodes hierarchy variables in hex or decimal (`Hex` toggle) across 8/16/24/32-bit, Float, and bitfield/nibble types.
-  - **50-Step Navigation History**: Step back and forth through followed pointers (`Backspace` / `Alt+Left` / `Alt+Right`) while preserving history across RAM refreshes.
-  - **Array Inheritance & Define Array**: Automatically projects `[NxM bytes]` array templates onto matching pointers and lets you define inline or pointer-to-array ranges with stride presets.
-  - **Batch Stride Note Cloner**: Quickly duplicate repeating data structures (e.g., Level 1..N tables, character structs) with clipboard name pasting.
-
-- **Array Detection & Clustered Matching:**
-  - Scans base addresses to identify sequential pointer arrays and data structures in RAM.
-
-- **Static Range Finders:**
-  - Built-in utilities to extract static boundaries from executable headers (Dolphin `main.dol`, NDS ROM headers) or live RAM scans (PCSX2, PPSSPP).
-
-- **RetroAchievements Workflow Tools:**
-  - One-click clipboard export for the RA achievement editor (`I:0x...` and typed leaf conditions).
-  - Code Note Converter with automatic trigger paste detection.
-  - Code Note Hierarchy Fixer supporting plusses (`+`), pipes (`|`), dots (`.`), and Unicode box characters (`├─`, `└─`).
+### State-Based Scanning & Main Window
+- **Expandable Scan Slots (Up to 10 States)**: Added a **+1 Slot** button to the State-Based Scan dialog so you can capture up to 10 states instead of being limited to 4. Suggested by [Prims](https://github.com/pr1ms)
+- **Game Title in Window Bar**: The main window title that shows the application version and updates automatically with the attached emulator's active window title when you switch games is now restored.
 
 ---
 
-## Workspace Keyboard Shortcuts
+## Improvements & Fixes
 
-### Dissect Structure (`Ctrl+M`)
-| Shortcut | Action |
-| :--- | :--- |
-| `V` | Add or Edit Variable at cursor |
-| `P` | Add or Edit Pointer at cursor |
-| `D` | Manage Value Descriptions / Enumerations |
-| `E` | Edit Offset(s) in Structure Hierarchy |
-| `F2` | Rename selected node in Structure Hierarchy |
-| `Enter` / `F` | Follow Pointer destination in RAM (or jump to selected node) |
-| `H` | Locate cursor address in Structure Hierarchy |
-| `Backspace` / `Alt+Left` | Navigate Back in memory history |
-| `Alt+Right` | Navigate Forward in memory history |
-| `PageUp` / `PageDown` | Move cursor by 256 bytes (16 rows) in Memory Viewer |
-| `Shift + Click` / `Shift + Arrows` | Select contiguous byte range (Define Array) |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo structure edits |
-| `Ctrl+A` | Select all nodes in Structure Hierarchy |
-| `Ctrl+Shift+C` | Copy as RetroAchievements Trigger |
-| `Ctrl+Alt+C` | Copy Value at address |
-| `Ctrl+C` | Copy Address |
-| `Delete` / `X` | Remove selected node / documentation |
-| `Ctrl+S` | Save pending notes to `User.txt` |
-| `Ctrl+N` | Create new structure at a custom address |
-
----
-
-## Usage Guide
-
-### 1. State-Based Pointer Scanning
-1. Start your game in a supported emulator.
-2. In Pointer Finder, go to **File -> Attach to Emulator...**.
-3. Click **State-Based Scan** at the bottom of the main window.
-4. Enter your value's address in the current state (Slot 1) and click **Capture**.
-5. Advance the game state (change levels, reload a room, or restart the game), find the new address, enter it in Slot 2, and click **Capture**. Use **+1 Slot** if you want to capture additional states (up to 10).
-6. Set your candidate and search limits, then click **Scan**.
-7. Right-click any result to copy it in RA trigger format, build a code note, or send it to your **Bookmarks**.
-
-### 2. Dissecting Structures
-1. While attached to an emulator running a game, press `Ctrl+M` or go to **Tools -> Dissect Structure...**.
-2. Pick an existing code note from the dropdown (or filter using the search box) or click **New Address...** (`Ctrl+N`).
-3. Click **Refresh RAM** to take a live snapshot of the emulator's memory banks. Changed bytes flash briefly so you can spot live updates.
-4. Browse the hex view, click an address, and hit `V` (Variable) or `P` (Pointer) to document offsets, or `Shift + Click` a range to define an array.
-5. Hit `Enter` or `F` on any pointer to jump directly to its target address.
-6. Click **Save to User.txt** (`Ctrl+S`) to write your changes to your local RetroAchievements cache.
-
----
-
-## Building from Source
-
-### Prerequisites
-- **CMake 3.20** or newer
-- **Qt 6.x** (`Core`, `Widgets`, `Concurrent`, `Svg`, `Network`)
-- A C++17 compliant compiler (MSVC 2022 on Windows)
-
-### Build Steps (Windows)
-
-1. Clone the repository:
-```
-git clone https://github.com/CySlaytor/PointerFinder2.git
-cd PointerFinder2
-```
-
-2. Create a build directory:
-```
-mkdir build
-cd build
-```
-
-3. Configure and build the project with CMake:
-```
-cmake .. -DCMAKE_PREFIX_PATH="C:/Qt/6.x.x/msvc2022_64" # Adjust path to your Qt installation
-cmake --build . --config Release
-```
-
-Note for Windows builds: The CMake configuration includes a post-build step that utilizes `windeployqt` to automatically package the required Qt dependencies into the output directory.
+- **Inline Renaming (`F2` / Double-Click)**: Double-clicking a node's name in the Structure Hierarchy now renames it inline instead of jumping in the Memory Viewer (use `Enter`, `F`, or double-click the metadata columns to follow/navigate).
+- **Improved Add Variable / Pointer / New Address Dialogs**:
+  - **Add Variable** and **Add Pointer** now show the target scope and let you adjust the hex offset before inserting. Fixed **Add Pointer** occasionally editing an unrelated selected tree item instead of adding at the cursor address.
+  - **New Address** now includes a dropdown for single root variables (`8-bit`, `16-bit`, `32-bit`, `Float`, BE variants) alongside standard pointer and `[NxM bytes]` array structures.
+  - **Value Descriptions (`D`)** now supports applying descriptions to multiple selected variables at once and adds `+ Bit0..Bit7`, `Clear All`, and `Ctrl+Enter` to save.
+- **Memory Viewer Polish**:
+  - Center Memory Viewer panel now resizes automatically to fit the active view mode (`8-bit`, `16-bit`, `32-bit`, or `Float`).
+  - Added `Shift + Arrow` / `Shift + PageUp` / `Shift + PageDown` keyboard range selection, `PageUp`/`PageDown` scrolling, and ASCII column highlighting for the selected cell.
+  - Right-clicking inside an active range selection no longer clears the selection and now includes **Define Array (... bytes)...** in the context menu.
+  - Fixed `Left` arrow wrapping incorrectly when moving backwards across memory banks (such as Wii MEM2 to MEM1 or GBA IWRAM to EWRAM).
+- **Structure Hierarchy & Code Note Editor**:
+  - Added **Expand All**, **Collapse All**, `Ctrl+A` (Select All), and a right-click context menu (`Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `Delete`, `Select All`) in the Code Note editor.
+  - Template-inherited array children now show a `[Tmpl]` tag in muted text so they are easy to distinguish from concrete entries.
+  - Dissect Structure now saves and restores its window position, size, and maximized state.
+- **RetroAchievements Trigger & Hierarchy Fixes**:
+  - Copying an RA trigger from the Structure Hierarchy or Memory Viewer now uses the variable's actual size/type (such as `0xH` for 8-bit, `fF` for Float, and bit prefixes) and formats static variables as proper conditions (`0xH...=1`) instead of `I:0x...`.
+  - Copying a node as a code note now includes its configured size tag.
+  - Fixed **Fix Hierarchy** sorting negative offsets (`-0x04` before `+0x00`) and preserving multiple `|` pipe prefixes on nested arrays inside arrays.
+  - Improved scope selection when an address falls inside overlapping structures, and normalized `\r\n` line endings when loading notes from `User.txt`.
+- **Code Note Converter**: Added support for float, double, MBF32, and unprefixed 16-bit (`0x`) operands when converting RA triggers to code notes.
