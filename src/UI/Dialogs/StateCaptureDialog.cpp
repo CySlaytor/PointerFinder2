@@ -12,6 +12,8 @@
 #include <QVBoxLayout>
 #include <QtConcurrent>
 
+#include <algorithm>
+
 namespace PointerFinder2::UI {
 
 using namespace PointerFinder2::DataModels;
@@ -55,7 +57,7 @@ StateCaptureDialog::StateCaptureDialog(Emulators::IEmulatorManager* manager, con
     m_arrayRangeSpin->setEnabled(false);
 
     m_tableWidget->blockSignals(true);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < m_multiScanState->getSlotCount(); ++i) {
         auto* state = m_multiScanState->getState(i);
         if (state) {
             auto* addrItem = new QTableWidgetItem(QString::number(state->targetAddress, 16).toUpper());
@@ -121,51 +123,30 @@ void StateCaptureDialog::setupLayout() {
     mainLayout->setContentsMargins(8, 8, 8, 8);
     mainLayout->setSpacing(4);
 
-    m_tableWidget = new QTableWidget(4, 4, this);
+    int initialSlots = m_multiScanState->getSlotCount();
+    m_tableWidget = new QTableWidget(initialSlots, 4, this);
     m_tableWidget->setHorizontalHeaderLabels({"State", QString("Target Address (%1, Hex)").arg(getPlatformString()), "Status", "Action"});
     m_tableWidget->verticalHeader()->setVisible(false);
 
-    m_tableWidget->setFixedHeight(120);
     m_tableWidget->setFocusPolicy(Qt::NoFocus);
     m_tableWidget->setSelectionBehavior(QAbstractItemView::SelectItems);
     m_tableWidget->setSelectionMode(QAbstractItemView::SingleSelection);
     m_tableWidget->verticalHeader()->setDefaultSectionSize(24);
     m_tableWidget->horizontalHeader()->setFixedHeight(22);
-    m_tableWidget->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_tableWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
     m_tableWidget->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
-    m_tableWidget->setColumnWidth(0, 58);
+    m_tableWidget->setColumnWidth(0, 64);
     m_tableWidget->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_tableWidget->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
     m_tableWidget->setColumnWidth(2, 75);
     m_tableWidget->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Fixed);
     m_tableWidget->setColumnWidth(3, 85);
 
-    for (int i = 0; i < 4; ++i) {
-        m_tableWidget->setRowHeight(i, 24);
-
-        auto* slotItem = new QTableWidgetItem(QString("State %1").arg(i + 1));
-        slotItem->setFlags(slotItem->flags() & ~Qt::ItemIsEditable);
-        m_tableWidget->setItem(i, 0, slotItem);
-
-        auto* statusItem = new QTableWidgetItem("Empty");
-        statusItem->setFlags(statusItem->flags() & ~Qt::ItemIsEditable);
-        m_tableWidget->setItem(i, 2, statusItem);
-
-        auto* btn = new QPushButton("Capture", this);
-        btn->setObjectName("captureBtn");
-        btn->setFixedSize(72, 21);
-
-        auto* cellContainer = new QWidget(this);
-        auto* cellLayout = new QHBoxLayout(cellContainer);
-        cellLayout->addWidget(btn);
-        cellLayout->setContentsMargins(0, 0, 0, 0);
-        cellLayout->setAlignment(Qt::AlignCenter);
-        m_tableWidget->setCellWidget(i, 3, cellContainer);
-
-        connect(btn, &QPushButton::clicked, this, [this, i]() { onCellWidgetClicked(i, 3); });
+    for (int i = 0; i < initialSlots; ++i) {
+        setupSlotRow(i);
     }
+    updateSlotLayout();
     mainLayout->addWidget(m_tableWidget);
 
     m_rangeGroup = new QGroupBox(QString("Static Base Address Range (%1, Hex)").arg(getPlatformString()), this);
@@ -320,6 +301,10 @@ void StateCaptureDialog::setupLayout() {
     m_clearAllButton = new QPushButton("Clear All", this);
     m_clearAllButton->setFixedSize(75, 23);
 
+    m_addSlotsButton = new QPushButton("+1 Slot", this);
+    m_addSlotsButton->setFixedSize(72, 23);
+    updateAddSlotsButtonState();
+
     m_scanButton = new QPushButton("Scan", this);
     m_scanButton->setObjectName("okButton");
     m_scanButton->setFixedSize(75, 23);
@@ -330,6 +315,7 @@ void StateCaptureDialog::setupLayout() {
 
     bottomLayout->addWidget(m_helpButton);
     bottomLayout->addWidget(m_clearAllButton);
+    bottomLayout->addWidget(m_addSlotsButton);
     bottomLayout->addStretch();
     bottomLayout->addWidget(m_scanButton);
     bottomLayout->addWidget(m_cancelButton);
@@ -342,6 +328,7 @@ void StateCaptureDialog::setupLayout() {
             [this](Qt::CheckState state) { m_arrayRangeSpin->setEnabled(state == Qt::Checked); });
     connect(m_dynamicStaticDetectionCheck, &QCheckBox::checkStateChanged, this,
             [this](Qt::CheckState state) { m_rangeGroup->setEnabled(state != Qt::Checked); });
+    connect(m_addSlotsButton, &QPushButton::clicked, this, &StateCaptureDialog::onAddSlotsClicked);
     connect(m_clearAllButton, &QPushButton::clicked, this, &StateCaptureDialog::onClearAllClicked);
     connect(m_resetRangeButton, &QPushButton::clicked, this, &StateCaptureDialog::onResetRangeClicked);
     connect(m_helpButton, &QPushButton::clicked, this, &StateCaptureDialog::onHelpClicked);
@@ -507,11 +494,83 @@ void StateCaptureDialog::onCellWidgetClicked(int row, int col) {
     watcher->setFuture(future);
 }
 
+void StateCaptureDialog::setupSlotRow(int row) {
+    m_tableWidget->setRowHeight(row, 24);
+
+    auto* slotItem = new QTableWidgetItem(QString("State %1").arg(row + 1));
+    slotItem->setFlags(slotItem->flags() & ~Qt::ItemIsEditable);
+    m_tableWidget->setItem(row, 0, slotItem);
+
+    m_tableWidget->setItem(row, 1, new QTableWidgetItem(""));
+
+    auto* statusItem = new QTableWidgetItem("Empty");
+    statusItem->setFlags(statusItem->flags() & ~Qt::ItemIsEditable);
+    m_tableWidget->setItem(row, 2, statusItem);
+
+    auto* btn = new QPushButton("Capture", this);
+    btn->setObjectName("captureBtn");
+    btn->setFixedSize(72, 21);
+
+    auto* cellContainer = new QWidget(this);
+    auto* cellLayout = new QHBoxLayout(cellContainer);
+    cellLayout->addWidget(btn);
+    cellLayout->setContentsMargins(0, 0, 0, 0);
+    cellLayout->setAlignment(Qt::AlignCenter);
+    m_tableWidget->setCellWidget(row, 3, cellContainer);
+
+    connect(btn, &QPushButton::clicked, this, [this, row]() { onCellWidgetClicked(row, 3); });
+}
+
+void StateCaptureDialog::updateSlotLayout() {
+    int rowCount = m_tableWidget->rowCount();
+    int visibleRows = std::min(rowCount, Core::MultiScanState::MAX_SLOTS);
+    int tableHeight = 24 * visibleRows + 24;
+    m_tableWidget->setFixedHeight(tableHeight);
+    m_tableWidget->setVerticalScrollBarPolicy(rowCount > visibleRows ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+    setFixedSize(450, 490 + (tableHeight - 120));
+}
+
+void StateCaptureDialog::updateAddSlotsButtonState() {
+    if (!m_addSlotsButton)
+        return;
+
+    int remaining = Core::MultiScanState::MAX_SLOTS - m_multiScanState->getSlotCount();
+    m_addSlotsButton->setText("+1 Slot");
+    if (remaining <= 0) {
+        m_addSlotsButton->setEnabled(false);
+        m_addSlotsButton->setToolTip(QString("Maximum of %1 capture slots reached.").arg(Core::MultiScanState::MAX_SLOTS));
+    } else {
+        m_addSlotsButton->setEnabled(true);
+        m_addSlotsButton->setToolTip(QString("Add 1 additional capture slot (%1/%2 slots).")
+                                         .arg(m_multiScanState->getSlotCount())
+                                         .arg(Core::MultiScanState::MAX_SLOTS));
+    }
+}
+
+void StateCaptureDialog::onAddSlotsClicked() {
+    int oldCount = m_multiScanState->getSlotCount();
+    int newCount = m_multiScanState->addSlots(1);
+    if (newCount <= oldCount) {
+        updateAddSlotsButtonState();
+        return;
+    }
+
+    m_tableWidget->blockSignals(true);
+    m_tableWidget->setRowCount(newCount);
+    for (int i = oldCount; i < newCount; ++i) {
+        setupSlotRow(i);
+    }
+    m_tableWidget->blockSignals(false);
+
+    updateSlotLayout();
+    updateAddSlotsButtonState();
+}
+
 // Releases and wipes all currently captured RAM snapshots to free up computer memory.
 void StateCaptureDialog::onClearAllClicked() {
     m_multiScanState->clearAll();
     m_tableWidget->blockSignals(true);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < m_tableWidget->rowCount(); ++i) {
         m_tableWidget->setItem(i, 1, new QTableWidgetItem(""));
         auto* statusItem = new QTableWidgetItem("Empty");
         statusItem->setFlags(statusItem->flags() & ~Qt::ItemIsEditable);

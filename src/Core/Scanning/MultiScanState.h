@@ -12,11 +12,17 @@ namespace PointerFinder2::Core {
 // to save or release active snapshots.
 class MultiScanState {
   public:
+    static constexpr int DEFAULT_SLOTS = 4;
+    static constexpr int MAX_SLOTS = 10;
+
     MultiScanState();
     ~MultiScanState();
 
     DataModels::ScanState* getState(int index);
     bool hasState(int index) const;
+
+    int getSlotCount() const;
+    int addSlots(int count);
 
     int getLastCapturedSlotIndex() const;
     int getCapturedCount() const;

@@ -30,6 +30,7 @@ class StateCaptureDialog : public QDialog {
 
   private slots:
     void onCellWidgetClicked(int row, int col);
+    void onAddSlotsClicked();
     void onClearAllClicked();
     void onResetRangeClicked();
     void onHelpClicked();
@@ -69,10 +70,14 @@ class StateCaptureDialog : public QDialog {
 
     QPushButton* m_scanButton = nullptr;
     QPushButton* m_cancelButton = nullptr;
+    QPushButton* m_addSlotsButton = nullptr;
     QPushButton* m_clearAllButton = nullptr;
     QPushButton* m_helpButton = nullptr;
 
     void setupLayout();
+    void setupSlotRow(int row);
+    void updateSlotLayout();
+    void updateAddSlotsButtonState();
     void updateScanButtonState();
     QString sanitizeHexInput(const QString& input);
     QString getPlatformString() const;
