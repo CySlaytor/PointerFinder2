@@ -60,11 +60,10 @@ class StructureHierarchyWidget : public QWidget {
     uint32_t resolveNodeAddress(QTreeWidgetItem* item, uint32_t currentBaseAddress, const std::vector<uint8_t>& snapshotMemory,
                                 bool rootArr);
 
-    QTreeWidgetItem* findItemForAddress(uint32_t address, uint32_t currentBaseAddress,
-                                        const std::vector<uint8_t>& snapshotMemory, bool rootArr);
+    QTreeWidgetItem* findItemForAddress(uint32_t address, uint32_t currentBaseAddress, const std::vector<uint8_t>& snapshotMemory,
+                                        bool rootArr);
 
-    bool locateAndSelectAddress(uint32_t address, uint32_t currentBaseAddress,
-                                const std::vector<uint8_t>& snapshotMemory, bool rootArr);
+    bool locateAndSelectAddress(uint32_t address, uint32_t currentBaseAddress, const std::vector<uint8_t>& snapshotMemory, bool rootArr);
 
     void updateOffsetPreview(uint32_t selectedAddr, const Core::ScopeMatch& match, const QString& headerComment);
     void insertNodeInScope(QTreeWidgetItem* parentScope, int32_t offset, const QString& description, bool isArrayElement = false);
@@ -75,9 +74,9 @@ class StructureHierarchyWidget : public QWidget {
     void collectScopes(std::vector<Core::ScopeCandidate>& candidateScopes, uint32_t currentBaseAddress,
                        const std::vector<uint8_t>& snapshotMemory, bool rootArr);
     void gatherHighlights(std::unordered_map<uint32_t, Widgets::MemoryViewerWidget::HighlightInfo>& highlights,
-                          std::vector<Widgets::MemoryViewerWidget::DefinedArrayInfo>& definedArrays,
-                          std::vector<uint32_t>& vtableSlotAddrs, uint32_t currentBaseAddress, bool rootArr,
-                          const std::vector<uint8_t>& snapshotMemory, const QString& headerComment = "");
+                          std::vector<Widgets::MemoryViewerWidget::DefinedArrayInfo>& definedArrays, std::vector<uint32_t>& vtableSlotAddrs,
+                          uint32_t currentBaseAddress, bool rootArr, const std::vector<uint8_t>& snapshotMemory,
+                          const QString& headerComment = "");
 
     void updateDynamicArraySelection(uint32_t selectedAddr, uint32_t currentBaseAddress, const std::vector<uint8_t>& snapshotMemory,
                                      bool rootArr, const QString& headerComment);
@@ -85,8 +84,8 @@ class StructureHierarchyWidget : public QWidget {
     bool collectDynamicArrayScopes(std::vector<Core::ScopeCandidate>& candidateScopes, uint32_t currentBaseAddress,
                                    const std::vector<uint8_t>& snapshotMemory, bool rootArr) const;
     std::optional<DataModels::PointerPath> buildPathForDynamicScope(void* scopeIdentifier, int32_t finalOffset, uint32_t finalAddr,
-                                                                    uint32_t currentBaseAddress,
-                                                                    const std::vector<uint8_t>& snapshotMemory, bool rootArr) const;
+                                                                    uint32_t currentBaseAddress, const std::vector<uint8_t>& snapshotMemory,
+                                                                    bool rootArr) const;
 
     QString generateCodeNoteFromTree(bool useUnicode, bool indentDesc, const QString& headerComment) const;
     QString generateCodeNoteFromTree(const QString& style, bool indentDesc, const QString& headerComment) const;
@@ -197,8 +196,7 @@ class StructureHierarchyWidget : public QWidget {
 
     void setupLayout();
     void populateTreeFromHierarchyNodes(const std::vector<std::shared_ptr<Core::CodeNoteNode>>& nodes,
-                                        QTreeWidgetItem* parentItem = nullptr,
-                                        QTreeWidgetItem* metaParentItem = nullptr);
+                                        QTreeWidgetItem* parentItem = nullptr, QTreeWidgetItem* metaParentItem = nullptr);
     std::optional<uint32_t> readMemoryDword(uint32_t address, const std::vector<uint8_t>& snapshotMemory) const;
     bool isValidPointerForNode(uint32_t rawVal, QTreeWidgetItem* ptrNode) const;
     bool parseArrayDimensions(QTreeWidgetItem* item, uint32_t& outTotalBytes, uint32_t& outStride) const;

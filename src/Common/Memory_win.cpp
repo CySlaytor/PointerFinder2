@@ -6,15 +6,17 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cwctype>
 #include <cstring>
+#include <cwctype>
 
 namespace PointerFinder2::Core {
 
 // Opens a safe connection handle to another running program using its Process ID (PID)
 // so that our scanner can read its memory banks.
 PlatformHandle Memory::openProcessHandle(uint32_t processId) {
-    HANDLE hProcess = OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION, FALSE, static_cast<DWORD>(processId));
+    HANDLE hProcess =
+        OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION, FALSE,
+                    static_cast<DWORD>(processId));
     if (!hProcess) {
         hProcess = OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, FALSE, static_cast<DWORD>(processId));
     }
@@ -130,8 +132,9 @@ uintptr_t Memory::findExportedAddress(PlatformHandle handle, uintptr_t baseAddre
         std::memcpy(&nameRVA, &nameTable[i * 4], sizeof(uint32_t));
         std::string currentExportName = readString(handle, baseAddress + nameRVA, 64);
 
-        if (std::equal(exportName.begin(), exportName.end(), currentExportName.begin(), currentExportName.end(),
-                       [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); })) {
+        if (std::equal(exportName.begin(), exportName.end(), currentExportName.begin(), currentExportName.end(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+            })) {
 
             uint16_t ordinal = 0;
             std::memcpy(&ordinal, &ordinalTable[i * 2], sizeof(uint16_t));
@@ -244,10 +247,12 @@ uintptr_t Memory::findRemoteModule(PlatformHandle handle, const std::vector<std:
                             size_t lastSlash = rawPath.find_last_of(L"\\/");
                             std::wstring fileName = (lastSlash != std::wstring::npos) ? rawPath.substr(lastSlash + 1) : rawPath;
 
-                            int len = WideCharToMultiByte(CP_UTF8, 0, fileName.c_str(), static_cast<int>(fileName.length()), NULL, 0, NULL, NULL);
+                            int len =
+                                WideCharToMultiByte(CP_UTF8, 0, fileName.c_str(), static_cast<int>(fileName.length()), NULL, 0, NULL, NULL);
                             if (len > 0) {
                                 outModuleName->resize(len);
-                                WideCharToMultiByte(CP_UTF8, 0, fileName.c_str(), static_cast<int>(fileName.length()), &(*outModuleName)[0], len, NULL, NULL);
+                                WideCharToMultiByte(CP_UTF8, 0, fileName.c_str(), static_cast<int>(fileName.length()), &(*outModuleName)[0],
+                                                    len, NULL, NULL);
                             } else {
                                 outModuleName->clear();
                             }
@@ -286,7 +291,10 @@ uintptr_t Memory::callRemoteRetroGetMemoryData(PlatformHandle handle, uintptr_t 
 
         // x64 Calling Convention:
         // sub rsp, 0x28
-        stub.push_back(0x48); stub.push_back(0x83); stub.push_back(0xEC); stub.push_back(0x28);
+        stub.push_back(0x48);
+        stub.push_back(0x83);
+        stub.push_back(0xEC);
+        stub.push_back(0x28);
         // mov ecx, memoryId
         stub.push_back(0xB9);
         stub.push_back(static_cast<uint8_t>(memoryId & 0xFF));
@@ -294,23 +302,32 @@ uintptr_t Memory::callRemoteRetroGetMemoryData(PlatformHandle handle, uintptr_t 
         stub.push_back(static_cast<uint8_t>((memoryId >> 16) & 0xFF));
         stub.push_back(static_cast<uint8_t>((memoryId >> 24) & 0xFF));
         // mov rax, funcAddr
-        stub.push_back(0x48); stub.push_back(0xB8);
+        stub.push_back(0x48);
+        stub.push_back(0xB8);
         for (int b = 0; b < 8; ++b) {
             stub.push_back(static_cast<uint8_t>((func64 >> (b * 8)) & 0xFF));
         }
         // call rax
-        stub.push_back(0xFF); stub.push_back(0xD0);
+        stub.push_back(0xFF);
+        stub.push_back(0xD0);
         // mov rdx, resultAddr
-        stub.push_back(0x48); stub.push_back(0xBA);
+        stub.push_back(0x48);
+        stub.push_back(0xBA);
         for (int b = 0; b < 8; ++b) {
             stub.push_back(static_cast<uint8_t>((result64 >> (b * 8)) & 0xFF));
         }
         // mov [rdx], rax
-        stub.push_back(0x48); stub.push_back(0x89); stub.push_back(0x02);
+        stub.push_back(0x48);
+        stub.push_back(0x89);
+        stub.push_back(0x02);
         // add rsp, 0x28
-        stub.push_back(0x48); stub.push_back(0x83); stub.push_back(0xC4); stub.push_back(0x28);
+        stub.push_back(0x48);
+        stub.push_back(0x83);
+        stub.push_back(0xC4);
+        stub.push_back(0x28);
         // xor eax, eax
-        stub.push_back(0x31); stub.push_back(0xC0);
+        stub.push_back(0x31);
+        stub.push_back(0xC0);
         // ret
         stub.push_back(0xC3);
     } else {
@@ -335,20 +352,27 @@ uintptr_t Memory::callRemoteRetroGetMemoryData(PlatformHandle handle, uintptr_t 
             stub.push_back(static_cast<uint8_t>((func32 >> (b * 8)) & 0xFF));
         }
         // call eax
-        stub.push_back(0xFF); stub.push_back(0xD0);
+        stub.push_back(0xFF);
+        stub.push_back(0xD0);
         // add esp, 4
-        stub.push_back(0x83); stub.push_back(0xC4); stub.push_back(0x04);
+        stub.push_back(0x83);
+        stub.push_back(0xC4);
+        stub.push_back(0x04);
         // mov edx, resultAddr
         stub.push_back(0xBA);
         for (int b = 0; b < 4; ++b) {
             stub.push_back(static_cast<uint8_t>((result32 >> (b * 8)) & 0xFF));
         }
         // mov [edx], eax
-        stub.push_back(0x89); stub.push_back(0x02);
+        stub.push_back(0x89);
+        stub.push_back(0x02);
         // xor eax, eax
-        stub.push_back(0x31); stub.push_back(0xC0);
+        stub.push_back(0x31);
+        stub.push_back(0xC0);
         // ret 4
-        stub.push_back(0xC2); stub.push_back(0x04); stub.push_back(0x00);
+        stub.push_back(0xC2);
+        stub.push_back(0x04);
+        stub.push_back(0x00);
     }
 
     SIZE_T bytesWritten = 0;

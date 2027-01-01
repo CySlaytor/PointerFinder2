@@ -185,9 +185,7 @@ void NewAddressDialog::onStructureTypeChanged() {
     updatePreview();
 }
 
-void NewAddressDialog::updatePreview() {
-    m_previewLabel->setText(QString("Generated Header: %1").arg(getInitialCodeNote()));
-}
+void NewAddressDialog::updatePreview() { m_previewLabel->setText(QString("Generated Header: %1").arg(getInitialCodeNote())); }
 
 QString NewAddressDialog::sanitizeHexInput(const QString& input) const {
     QString clean = input.trimmed().toUpper();

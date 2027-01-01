@@ -103,7 +103,8 @@ void AddVariableDialog::setupLayout(const QString& defaultType, const QString& d
     m_typeCombo = new QComboBox(this);
     m_typeCombo->setFixedWidth(110);
     // Standard data types >= 8-bit matching RetroAchievements memory allocation standards
-    m_typeCombo->addItems({"8-bit", "16-bit", "24-bit", "32-bit", "16-bit BE", "24-bit BE", "32-bit BE", "Float", "Float BE", "Double32", "Double32 BE", "MBF32", "MBF32 LE"});
+    m_typeCombo->addItems({"8-bit", "16-bit", "24-bit", "32-bit", "16-bit BE", "24-bit BE", "32-bit BE", "Float", "Float BE", "Double32",
+                           "Double32 BE", "MBF32", "MBF32 LE"});
 
     int typeIdx = m_typeCombo->findText(defaultType, Qt::MatchFixedString);
     if (typeIdx != -1) {

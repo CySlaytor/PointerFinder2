@@ -67,9 +67,7 @@ bool RALibretroDCManager::isPotentialPointer(uint32_t value) const {
     return isArea3 && ((value & 0x00FFFFFF) < DC_RAM_SIZE);
 }
 
-bool RALibretroDCManager::isValidPlatformPointer(uint32_t value) const {
-    return isValidPointerTarget(value);
-}
+bool RALibretroDCManager::isValidPlatformPointer(uint32_t value) const { return isValidPointerTarget(value); }
 
 // Strips the 0x8C prefix to present the clean 24-bit relative offset used by RetroAchievements.
 QString RALibretroDCManager::formatDisplayAddress(uint32_t address) const {
@@ -124,9 +122,7 @@ int64_t RALibretroDCManager::getIndexForStateDump(uint32_t address) const {
     return -1;
 }
 
-QString RALibretroDCManager::getPlatformPointerTypeDescription(uint32_t) const {
-    return "[24-bit] Pointer";
-}
+QString RALibretroDCManager::getPlatformPointerTypeDescription(uint32_t) const { return "[24-bit] Pointer"; }
 
 // Locates the committed 16MB (0x01000000 bytes) System RAM allocation in the target process.
 uintptr_t RALibretroDCManager::findDreamcastRamBase() {

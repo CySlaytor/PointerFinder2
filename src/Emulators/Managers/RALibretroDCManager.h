@@ -8,8 +8,8 @@ namespace PointerFinder2::Emulators::EmulatorManager {
 // to read active Dreamcast System RAM (16MB).
 class RALibretroDCManager : public BaseEmulatorManager {
   public:
-    static constexpr uint32_t DC_RAM_START = 0x8C000000;       // P1 cached RAM area
-    static constexpr uint32_t DC_RAM_SIZE = 0x01000000;        // 16MB Main RAM
+    static constexpr uint32_t DC_RAM_START = 0x8C000000; // P1 cached RAM area
+    static constexpr uint32_t DC_RAM_SIZE = 0x01000000;  // 16MB Main RAM
     static constexpr uint32_t DC_RAM_END = DC_RAM_START + DC_RAM_SIZE;
 
     RALibretroDCManager();

@@ -16,14 +16,11 @@ namespace PointerFinder2::UI {
 class EditValueDescriptionsDialog : public QDialog {
     Q_OBJECT
   public:
-    explicit EditValueDescriptionsDialog(const QString& variableName,
-                                         const QStringList& initialDescriptions,
-                                         QWidget* parent = nullptr);
+    explicit EditValueDescriptionsDialog(const QString& variableName, const QStringList& initialDescriptions, QWidget* parent = nullptr);
 
     // Overload for backward-compatibility with existing call sites
-    EditValueDescriptionsDialog(const QString& variableName, const QString& /*sizeTag*/,
-                                const QStringList& initialDescriptions, uint32_t /*currentRamValue*/ = 0,
-                                std::function<uint32_t()> /*liveRamReader*/ = nullptr,
+    EditValueDescriptionsDialog(const QString& variableName, const QString& /*sizeTag*/, const QStringList& initialDescriptions,
+                                uint32_t /*currentRamValue*/ = 0, std::function<uint32_t()> /*liveRamReader*/ = nullptr,
                                 QWidget* parent = nullptr)
         : EditValueDescriptionsDialog(variableName, initialDescriptions, parent) {}
 

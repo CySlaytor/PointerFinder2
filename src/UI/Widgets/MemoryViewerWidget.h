@@ -58,8 +58,7 @@ class MemoryViewerWidget : public QAbstractScrollArea {
     explicit MemoryViewerWidget(QWidget* parent = nullptr);
     ~MemoryViewerWidget() override;
 
-    void setMemoryData(std::vector<uint8_t> memData, uint32_t memoryBaseAddress, bool isBigEndian = false,
-                       bool preserveViewState = false);
+    void setMemoryData(std::vector<uint8_t> memData, uint32_t memoryBaseAddress, bool isBigEndian = false, bool preserveViewState = false);
     void setMemoryRegions(std::vector<uint8_t> memData, const std::vector<MemoryRegionDescriptor>& regions, bool isBigEndian = false,
                           bool preserveViewState = false);
     void clearMemory();

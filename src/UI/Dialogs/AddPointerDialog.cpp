@@ -14,8 +14,7 @@
 
 namespace PointerFinder2::UI {
 
-AddPointerDialog::AddPointerDialog(const QString& defaultName, QWidget* parent)
-    : AddPointerDialog(defaultName, "", 0, false, parent) {}
+AddPointerDialog::AddPointerDialog(const QString& defaultName, QWidget* parent) : AddPointerDialog(defaultName, "", 0, false, parent) {}
 
 AddPointerDialog::AddPointerDialog(const QString& defaultName, const QString& scopeDisplay, int32_t defaultOffset, bool isEditing,
                                    QWidget* parent)

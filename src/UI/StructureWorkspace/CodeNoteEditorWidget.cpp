@@ -231,7 +231,8 @@ void CodeNoteEditorWidget::onEditorContextMenuRequested(const QPoint& pos) {
 
     menu.addSeparator();
 
-    auto* selectAllAct = menu.addAction(getThemeIcon(":/icons/select_all.svg"), "Select All", m_codeNoteTextEdit, &QPlainTextEdit::selectAll);
+    auto* selectAllAct =
+        menu.addAction(getThemeIcon(":/icons/select_all.svg"), "Select All", m_codeNoteTextEdit, &QPlainTextEdit::selectAll);
     selectAllAct->setShortcut(QKeySequence::SelectAll);
     selectAllAct->setEnabled(hasText);
 

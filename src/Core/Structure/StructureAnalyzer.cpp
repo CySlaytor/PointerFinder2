@@ -31,8 +31,8 @@ std::optional<uint32_t> StructureAnalyzer::readMemoryDword(uint32_t address, Emu
 
 ScopeMatch StructureAnalyzer::findBestScopeForAddress(uint32_t selectedAddr, uint32_t rootBaseAddress,
                                                       const std::vector<ScopeCandidate>& scopes, Emulators::IEmulatorManager* manager,
-                                                      const std::vector<uint8_t>& snapshotMemory, bool rootIsArray,
-                                                      uint32_t rootArraySize, bool rootPointerIsArray, void* preferredScopeIdentifier) {
+                                                      const std::vector<uint8_t>& snapshotMemory, bool rootIsArray, uint32_t rootArraySize,
+                                                      bool rootPointerIsArray, void* preferredScopeIdentifier) {
     ScopeMatch best;
     if (!manager || selectedAddr == 0 || rootBaseAddress == 0)
         return best;

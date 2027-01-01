@@ -63,9 +63,7 @@ MemoryViewerWidget::MemoryViewerWidget(QWidget* parent) : QAbstractScrollArea(pa
 
 MemoryViewerWidget::~MemoryViewerWidget() = default;
 
-int MemoryViewerWidget::getContentWidth32Bit() const {
-    return getContentWidthForMode(ViewMode::Mode32Bit);
-}
+int MemoryViewerWidget::getContentWidth32Bit() const { return getContentWidthForMode(ViewMode::Mode32Bit); }
 
 int MemoryViewerWidget::getContentWidthForMode(ViewMode mode) const {
     QFontMetrics fm(m_monoFont);
@@ -172,8 +170,7 @@ void MemoryViewerWidget::onFlashTick() {
     viewport()->update();
 }
 
-void MemoryViewerWidget::setMemoryData(std::vector<uint8_t> memData, uint32_t memoryBaseAddress, bool isBigEndian,
-                                       bool preserveViewState) {
+void MemoryViewerWidget::setMemoryData(std::vector<uint8_t> memData, uint32_t memoryBaseAddress, bool isBigEndian, bool preserveViewState) {
     std::vector<MemoryRegionDescriptor> singleDesc = {{memoryBaseAddress, memData.size()}};
     setMemoryRegions(std::move(memData), singleDesc, isBigEndian, preserveViewState);
 }
@@ -777,9 +774,8 @@ void MemoryViewerWidget::mouseMoveEvent(QMouseEvent* event) {
                 uint32_t baseDisplayAddr = (hasVarHl && it->second.startAddress != 0) ? it->second.startAddress : addr;
                 QString addrHex = "0x" + QString("%1").arg(baseDisplayAddr, 8, 16, QChar('0')).toUpper();
 
-                QString line1 = (hasVarHl && !it->second.offset.isEmpty())
-                                    ? QString("<b>%1</b> (%2)").arg(addrHex, it->second.offset)
-                                    : QString("<b>%1</b>").arg(addrHex);
+                QString line1 = (hasVarHl && !it->second.offset.isEmpty()) ? QString("<b>%1</b> (%2)").arg(addrHex, it->second.offset)
+                                                                           : QString("<b>%1</b>").arg(addrHex);
 
                 QString line2 = hasVarHl ? (it->second.name.isEmpty() ? it->second.label : it->second.name) : "";
 
@@ -809,7 +805,8 @@ void MemoryViewerWidget::mouseMoveEvent(QMouseEvent* event) {
 
                     // Clean redundant duplicate size tags from array name (e.g. "[80 bytes] Pointer to Array")
                     QString cleanArrName = activeArray->name;
-                    cleanArrName.remove(QRegularExpression(R"(\[(?:\d+\s*x\s*\d+|\d+)\s*bytes\]\s*)", QRegularExpression::CaseInsensitiveOption));
+                    cleanArrName.remove(
+                        QRegularExpression(R"(\[(?:\d+\s*x\s*\d+|\d+)\s*bytes\]\s*)", QRegularExpression::CaseInsensitiveOption));
                     cleanArrName = cleanArrName.trimmed();
 
                     QString tagColor = isDark ? "#D2A8FF" : "#7C3AED";

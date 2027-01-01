@@ -24,16 +24,18 @@ A native C++ pointer scanning and reverse engineering utility built with Qt6, de
 ## Features
 
 - **State-Based Differential Scanning:**
-  - Capture multiple memory dumps ("states") at different execution points (e.g., Title Screen, Level 1, Level 2).
+  - Capture up to 10 memory dumps ("states") at different execution points (e.g., Title Screen, Level 1, Level 2) using the **+1 Slot** control.
   - Uses reverse Breadth-First Search (BFS) to find stable, multi-level pointer paths that remain valid across every state.
   - Includes **Dynamic Static Detection** mode for architectures with floating/relocated memory bases (e.g., GBA).
 
 - **Dissect Structure Workspace (`Ctrl+M`):**
   - Integrated 3-pane structure editor and virtualized memory viewer built like the PCSX2 Debugger Memory View.
-  - **Live Code Note Sync**: Edit notes visually in an outline tree or as raw text with automatic two-way updating.
-  - **RetroAchievements Storage Integration**: Loads `<GameID>-Notes.json` (server baseline) and commits overrides to `<GameID>-User.txt`.
-  - **Context-Aware Memory Highlighting**: Highlights array boundaries, parent scopes, documented variables, and pointers with bitmask-aware nibble rendering.
-  - **50-Step Navigation History**: Step back and forth through followed pointers (`Backspace` / `Alt+Left` / `Alt+Right`).
+  - **Live Code Note Sync & Undo/Redo**: Edit notes visually in the hierarchy tree or as raw text with 64-step undo/redo (`Ctrl+Z` / `Ctrl+Y`), unsaved-change tracking, and a read-only Unicode Tree preview mode.
+  - **RetroAchievements Storage Integration**: Loads `<GameID>-Notes.json` (server baseline), filters across full note contents and enums, and batch-saves overrides to `<GameID>-User.txt`.
+  - **Context-Aware Memory Highlighting**: Highlights array boundaries, parent scopes, documented variables, VTable/pointer candidates, snapshot-diff byte changes on refresh, and bitmask-aware pointer nibbles.
+  - **Live Value Decoding**: Decodes hierarchy variables in hex or decimal (`Hex` toggle) across 8/16/24/32-bit, Float, and bitfield/nibble types.
+  - **50-Step Navigation History**: Step back and forth through followed pointers (`Backspace` / `Alt+Left` / `Alt+Right`) while preserving history across RAM refreshes.
+  - **Array Inheritance & Define Array**: Automatically projects `[NxM bytes]` array templates onto matching pointers and lets you define inline or pointer-to-array ranges with stride presets.
   - **Batch Stride Note Cloner**: Quickly duplicate repeating data structures (e.g., Level 1..N tables, character structs) with clipboard name pasting.
 
 - **Array Detection & Clustered Matching:**
@@ -43,9 +45,9 @@ A native C++ pointer scanning and reverse engineering utility built with Qt6, de
   - Built-in utilities to extract static boundaries from executable headers (Dolphin `main.dol`, NDS ROM headers) or live RAM scans (PCSX2, PPSSPP).
 
 - **RetroAchievements Workflow Tools:**
-  - One-click clipboard export for the RA achievement editor (`I:0x...`).
+  - One-click clipboard export for the RA achievement editor (`I:0x...` and typed leaf conditions).
   - Code Note Converter with automatic trigger paste detection.
-  - Code Note Hierarchy Fixer supporting plusses (`+`), dots (`.`), and Unicode box characters (`├─`, `└─`).
+  - Code Note Hierarchy Fixer supporting plusses (`+`), pipes (`|`), dots (`.`), and Unicode box characters (`├─`, `└─`).
 
 ---
 
@@ -57,16 +59,21 @@ A native C++ pointer scanning and reverse engineering utility built with Qt6, de
 | `V` | Add or Edit Variable at cursor |
 | `P` | Add or Edit Pointer at cursor |
 | `D` | Manage Value Descriptions / Enumerations |
-| `Enter` / `F` | Follow Pointer destination in RAM |
+| `E` | Edit Offset(s) in Structure Hierarchy |
+| `F2` | Rename selected node in Structure Hierarchy |
+| `Enter` / `F` | Follow Pointer destination in RAM (or jump to selected node) |
 | `H` | Locate cursor address in Structure Hierarchy |
 | `Backspace` / `Alt+Left` | Navigate Back in memory history |
 | `Alt+Right` | Navigate Forward in memory history |
-| `Shift + Click` | Select contiguous byte range (Define Array) |
+| `PageUp` / `PageDown` | Move cursor by 256 bytes (16 rows) in Memory Viewer |
+| `Shift + Click` / `Shift + Arrows` | Select contiguous byte range (Define Array) |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo structure edits |
+| `Ctrl+A` | Select all nodes in Structure Hierarchy |
 | `Ctrl+Shift+C` | Copy as RetroAchievements Trigger |
 | `Ctrl+Alt+C` | Copy Value at address |
 | `Ctrl+C` | Copy Address |
 | `Delete` / `X` | Remove selected node / documentation |
-| `Ctrl+S` | Save active notes to `User.txt` |
+| `Ctrl+S` | Save pending notes to `User.txt` |
 | `Ctrl+N` | Create new structure at a custom address |
 
 ---
@@ -78,15 +85,15 @@ A native C++ pointer scanning and reverse engineering utility built with Qt6, de
 2. In Pointer Finder, go to **File -> Attach to Emulator...**.
 3. Click **State-Based Scan** at the bottom of the main window.
 4. Enter your value's address in the current state (Slot 1) and click **Capture**.
-5. Advance the game state (change levels, reload a room, or restart the game), find the new address, enter it in Slot 2, and click **Capture**.
+5. Advance the game state (change levels, reload a room, or restart the game), find the new address, enter it in Slot 2, and click **Capture**. Use **+1 Slot** if you want to capture additional states (up to 10).
 6. Set your candidate and search limits, then click **Scan**.
 7. Right-click any result to copy it in RA trigger format, build a code note, or send it to your **Bookmarks**.
 
 ### 2. Dissecting Structures
 1. While attached to an emulator running a game, press `Ctrl+M` or go to **Tools -> Dissect Structure...**.
-2. Pick an existing code note from the dropdown or click **New Address...** (`Ctrl+N`).
-3. Click **Refresh RAM** to take a live snapshot of the emulator's memory banks.
-4. Browse the hex view, click an address, and hit `V` (Variable) or `P` (Pointer) to document offsets.
+2. Pick an existing code note from the dropdown (or filter using the search box) or click **New Address...** (`Ctrl+N`).
+3. Click **Refresh RAM** to take a live snapshot of the emulator's memory banks. Changed bytes flash briefly so you can spot live updates.
+4. Browse the hex view, click an address, and hit `V` (Variable) or `P` (Pointer) to document offsets, or `Shift + Click` a range to define an array.
 5. Hit `Enter` or `F` on any pointer to jump directly to its target address.
 6. Click **Save to User.txt** (`Ctrl+S`) to write your changes to your local RetroAchievements cache.
 
@@ -119,4 +126,4 @@ cmake .. -DCMAKE_PREFIX_PATH="C:/Qt/6.x.x/msvc2022_64" # Adjust path to your Qt 
 cmake --build . --config Release
 ```
 
-Note for Windows builds: The CMake configuration includes a post-build step that utilizes `windeployqt` to automatically pa
+Note for Windows builds: The CMake configuration includes a post-build step that utilizes `windeployqt` to automatically package the required Qt dependencies into the output directory.

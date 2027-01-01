@@ -7,11 +7,10 @@ namespace PointerFinder2::Core {
 
 using namespace PointerFinder2::DataModels;
 
-static const QMap<QChar, QString> SizeMap = {{' ', "16-bit"},   {'H', "8-bit"},     {'X', "32-bit"},    {'W', "24-bit"},
-                                             {'M', "Bit0"},     {'N', "Bit1"},      {'O', "Bit2"},      {'P', "Bit3"},
-                                             {'Q', "Bit4"},     {'R', "Bit5"},      {'S', "Bit6"},      {'T', "Bit7"},
-                                             {'K', "BitCount"}, {'G', "32-bit BE"}, {'I', "16-bit BE"}, {'J', "24-bit BE"},
-                                             {'F', "Float"},    {'L', "Lower4"},    {'U', "Upper4"}};
+static const QMap<QChar, QString> SizeMap = {{' ', "16-bit"},    {'H', "8-bit"}, {'X', "32-bit"},   {'W', "24-bit"},    {'M', "Bit0"},
+                                             {'N', "Bit1"},      {'O', "Bit2"},  {'P', "Bit3"},     {'Q', "Bit4"},      {'R', "Bit5"},
+                                             {'S', "Bit6"},      {'T', "Bit7"},  {'K', "BitCount"}, {'G', "32-bit BE"}, {'I', "16-bit BE"},
+                                             {'J', "24-bit BE"}, {'F', "Float"}, {'L', "Lower4"},   {'U', "Upper4"}};
 
 static QMap<QString, QChar> getReverseSizeMap() {
     QMap<QString, QChar> rev;
@@ -113,10 +112,8 @@ QString CodeNoteHelper::generateTriggerFromCodeNote(const QString& codeNote, con
 
         QString sb;
         QString maskString = useMask ? "&536870911" : "";
-        sb.append(QString("I:0x%1%2%3")
-                      .arg(pointerPrefix)
-                      .arg(baseAddress.trimmed().remove("0x", Qt::CaseInsensitive), 8, '0')
-                      .arg(maskString));
+        sb.append(
+            QString("I:0x%1%2%3").arg(pointerPrefix).arg(baseAddress.trimmed().remove("0x", Qt::CaseInsensitive), 8, '0').arg(maskString));
 
         static const auto reverseSizeMap = getReverseSizeMap();
         QChar sizeChar = reverseSizeMap.value(finalMemorySize, 'H');

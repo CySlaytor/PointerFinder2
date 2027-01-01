@@ -13,8 +13,7 @@
 
 namespace PointerFinder2::UI {
 
-EditValueDescriptionsDialog::EditValueDescriptionsDialog(const QString& variableName,
-                                                         const QStringList& initialDescriptions,
+EditValueDescriptionsDialog::EditValueDescriptionsDialog(const QString& variableName, const QStringList& initialDescriptions,
                                                          QWidget* parent)
     : QDialog(parent), m_variableName(variableName) {
     setWindowTitle(QString("Value Descriptions - %1").arg(variableName.isEmpty() ? "Variable" : variableName));
@@ -163,9 +162,7 @@ void EditValueDescriptionsDialog::setupLayout(const QStringList& initialDescript
     m_descriptionsTextEdit->setFocus();
 }
 
-void EditValueDescriptionsDialog::onSaveClicked() {
-    accept();
-}
+void EditValueDescriptionsDialog::onSaveClicked() { accept(); }
 
 QStringList EditValueDescriptionsDialog::getDescriptions() const {
     QString text = m_descriptionsTextEdit->toPlainText().trimmed();

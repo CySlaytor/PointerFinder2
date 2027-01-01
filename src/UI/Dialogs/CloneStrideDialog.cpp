@@ -105,8 +105,7 @@ void CloneStrideDialog::parseInitialNote(uint32_t& outStride, QString& outTempla
         prefixTag = bracketMatch.captured(1).trimmed();
 
         // Auto-detect stride if bracketed tag specifies byte size
-        static const QRegularExpression bytesRx(R"(\[(?:(\d+)\s*x\s*(\d+)|(\d+))\s*bytes\])",
-                                                QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression bytesRx(R"(\[(?:(\d+)\s*x\s*(\d+)|(\d+))\s*bytes\])", QRegularExpression::CaseInsensitiveOption);
         auto bytesMatch = bytesRx.match(prefixTag);
         if (bytesMatch.hasMatch()) {
             if (!bytesMatch.captured(1).isEmpty() && !bytesMatch.captured(2).isEmpty()) {

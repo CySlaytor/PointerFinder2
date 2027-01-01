@@ -104,13 +104,9 @@ class LockedCenterSplitter : public QSplitter {
   public:
     using QSplitter::QSplitter;
 
-    void setFixedCenterWidth(int width) {
-        m_fixedCenterWidth = width;
-    }
+    void setFixedCenterWidth(int width) { m_fixedCenterWidth = width; }
 
-    int fixedCenterWidth() const {
-        return m_fixedCenterWidth;
-    }
+    int fixedCenterWidth() const { return m_fixedCenterWidth; }
 
     void applySplitterMove(int pos, int index) {
         QList<int> currentSizes = sizes();
@@ -129,8 +125,10 @@ class LockedCenterSplitter : public QSplitter {
 
         int min0 = widget(0) ? widget(0)->minimumWidth() : 280;
         int min2 = widget(2) ? widget(2)->minimumWidth() : 320;
-        if (min0 <= 0) min0 = 280;
-        if (min2 <= 0) min2 = 320;
+        if (min0 <= 0)
+            min0 = 280;
+        if (min2 <= 0)
+            min2 = 320;
 
         int max0 = totalW - fixedW - min2;
         if (max0 < min0) {
@@ -152,9 +150,7 @@ class LockedCenterSplitter : public QSplitter {
     }
 
   protected:
-    QSplitterHandle* createHandle() override {
-        return new LockedCenterHandle(orientation(), this);
-    }
+    QSplitterHandle* createHandle() override { return new LockedCenterHandle(orientation(), this); }
 
     void resizeEvent(QResizeEvent* event) override {
         QSplitter::resizeEvent(event);
@@ -212,8 +208,7 @@ void LockedCenterHandle::mouseMoveEvent(QMouseEvent* event) {
 StructureWorkspaceDialog::StructureWorkspaceDialog(Emulators::IEmulatorManager* manager, QWidget* parent)
     : QDialog(parent), m_manager(manager) {
     setWindowTitle("Pointer Finder 2.0 - Dissect Structure");
-    setWindowFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint |
-                   Qt::WindowCloseButtonHint);
+    setWindowFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
     resize(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
     setMinimumSize(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
 
@@ -320,8 +315,8 @@ void StructureWorkspaceDialog::showEvent(QShowEvent* event) {
         QTimer::singleShot(0, this, [this]() {
             if (!m_mainSplitter || !m_memoryViewer)
                 return;
-            int reqW = std::max(m_memoryViewer->getContentWidth32Bit(),
-                                m_memoryViewer->getContentWidthForMode(m_memoryViewer->getViewMode()));
+            int reqW =
+                std::max(m_memoryViewer->getContentWidth32Bit(), m_memoryViewer->getContentWidthForMode(m_memoryViewer->getViewMode()));
             m_middleContainer->setFixedWidth(reqW);
             static_cast<LockedCenterSplitter*>(m_mainSplitter)->setFixedCenterWidth(reqW);
 
@@ -471,9 +466,7 @@ void StructureWorkspaceDialog::setupLayout() {
     middleLayout->addLayout(viewerTopRow);
 
     m_memoryViewer = new Widgets::MemoryViewerWidget(m_middleContainer);
-    m_memoryViewer->setPointerTargetValidator([this](uint32_t val) {
-        return m_manager && m_manager->isValidPointerTarget(val);
-    });
+    m_memoryViewer->setPointerTargetValidator([this](uint32_t val) { return m_manager && m_manager->isValidPointerTarget(val); });
     middleLayout->addWidget(m_memoryViewer, 1);
 
     // Enforce the 32-bit content width floor so the splitter cannot shrink Panel 2 past its grid
@@ -584,7 +577,8 @@ void StructureWorkspaceDialog::setupLayout() {
     connect(m_memoryViewer, &Widgets::MemoryViewerWidget::addPointerTriggered, this, &StructureWorkspaceDialog::onAddPointerClicked);
     connect(m_memoryViewer, &Widgets::MemoryViewerWidget::followPointerTriggered, this,
             &StructureWorkspaceDialog::onFollowPointerInViewerTriggered);
-    connect(m_memoryViewer, &Widgets::MemoryViewerWidget::locateInHierarchyTriggered, this, &StructureWorkspaceDialog::onLocateInHierarchyClicked);
+    connect(m_memoryViewer, &Widgets::MemoryViewerWidget::locateInHierarchyTriggered, this,
+            &StructureWorkspaceDialog::onLocateInHierarchyClicked);
     connect(m_memoryViewer, &Widgets::MemoryViewerWidget::removeDocumentationTriggered, this, [this](uint32_t address) {
         uint32_t rootArrSize = 0;
         bool rootArr = isRootArray(&rootArrSize);
@@ -602,7 +596,8 @@ void StructureWorkspaceDialog::setupLayout() {
     // Hierarchy Widget Connections
     connect(m_hierarchyWidget, &StructureHierarchyWidget::addVariableClicked, this, &StructureWorkspaceDialog::onAddVariableClicked);
     connect(m_hierarchyWidget, &StructureHierarchyWidget::addPointerClicked, this, &StructureWorkspaceDialog::onAddPointerClicked);
-    connect(m_hierarchyWidget, &StructureHierarchyWidget::manageDescriptionsClicked, this, &StructureWorkspaceDialog::onManageDescriptionsClicked);
+    connect(m_hierarchyWidget, &StructureHierarchyWidget::manageDescriptionsClicked, this,
+            &StructureWorkspaceDialog::onManageDescriptionsClicked);
     connect(m_hierarchyWidget, &StructureHierarchyWidget::followPointerClicked, this, &StructureWorkspaceDialog::onFollowPointerClicked);
     connect(m_hierarchyWidget, &StructureHierarchyWidget::followPointerTargetRequested, this,
             &StructureWorkspaceDialog::onFollowTreePointerTargetRequested);
@@ -1452,7 +1447,8 @@ void StructureWorkspaceDialog::onCopyViewerAsRaFormat() {
     bool rootArr = isRootArray(&rootArrSize);
 
     // 1. Check if the address directly corresponds to a documented node in the Structure Hierarchy
-    QTreeWidgetItem* matchedItem = m_hierarchyWidget->findItemForAddress(m_currentViewerSelectedAddress, m_currentBaseAddress, m_snapshotMemory, rootArr);
+    QTreeWidgetItem* matchedItem =
+        m_hierarchyWidget->findItemForAddress(m_currentViewerSelectedAddress, m_currentBaseAddress, m_snapshotMemory, rootArr);
 
     if (matchedItem) {
         QString trigger = m_hierarchyWidget->formatRetroAchievementsTrigger(matchedItem, m_currentBaseAddress, rootArr, m_headerComment);
@@ -1515,7 +1511,8 @@ void StructureWorkspaceDialog::onCopyViewerAsCodeNote() {
     uint32_t rootArrSize = 0;
     bool rootArr = isRootArray(&rootArrSize);
 
-    QTreeWidgetItem* matchedItem = m_hierarchyWidget->findItemForAddress(m_currentViewerSelectedAddress, m_currentBaseAddress, m_snapshotMemory, rootArr);
+    QTreeWidgetItem* matchedItem =
+        m_hierarchyWidget->findItemForAddress(m_currentViewerSelectedAddress, m_currentBaseAddress, m_snapshotMemory, rootArr);
 
     if (matchedItem) {
         auto pathOpt = m_hierarchyWidget->getPathForTreeItem(matchedItem, m_currentBaseAddress, m_snapshotMemory, rootArr);
@@ -1816,8 +1813,8 @@ void StructureWorkspaceDialog::onDefineArrayRequested(uint32_t startAddress, uin
         if (curName.isEmpty() || curName.compare("Pointer", Qt::CaseInsensitive) == 0)
             curName = "Array";
 
-        DefineArrayDialog dialog(DefineArrayDialog::Mode::UpgradePointer, curName, curOff, startAddress, byteCount, defaultStride,
-                                 curName, this);
+        DefineArrayDialog dialog(DefineArrayDialog::Mode::UpgradePointer, curName, curOff, startAddress, byteCount, defaultStride, curName,
+                                 this);
         if (dialog.exec() != QDialog::Accepted)
             return;
 
@@ -1875,8 +1872,7 @@ void StructureWorkspaceDialog::onDefineArrayRequested(uint32_t startAddress, uin
                 QTreeWidgetItem* ch = targetParent ? targetParent->child(i) : m_hierarchyWidget->treeWidget()->topLevelItem(i);
                 if (m_hierarchyWidget->isTemplateInheritedItem(ch))
                     continue;
-                int32_t chOff = ch->data(2, Qt::UserRole).isValid() ? ch->data(2, Qt::UserRole).toInt()
-                                                                    : ch->data(1, Qt::UserRole).toInt();
+                int32_t chOff = ch->data(2, Qt::UserRole).isValid() ? ch->data(2, Qt::UserRole).toInt() : ch->data(1, Qt::UserRole).toInt();
                 if (chOff == chosenOff) {
                     existingAtOff = ch;
                     break;
@@ -1886,8 +1882,8 @@ void StructureWorkspaceDialog::onDefineArrayRequested(uint32_t startAddress, uin
             if (existingAtOff && !isPtrArr && !m_hierarchyWidget->isInlineArrayItem(existingAtOff)) {
                 QTreeWidgetItem* existingMeta = m_hierarchyWidget->getTwinItem(existingAtOff);
                 QString existingSize = existingMeta ? existingMeta->text(StructureHierarchyWidget::META_COL_SIZE) : "";
-                QString existingFull = existingSize.isEmpty() ? existingAtOff->text(0)
-                                                              : QString("[%1] %2").arg(existingSize, existingAtOff->text(0));
+                QString existingFull =
+                    existingSize.isEmpty() ? existingAtOff->text(0) : QString("[%1] %2").arg(existingSize, existingAtOff->text(0));
                 QStringList existingNotes = existingAtOff->data(0, Qt::UserRole + 2).toStringList();
 
                 delete existingAtOff;
@@ -2299,7 +2295,8 @@ void StructureWorkspaceDialog::onAddVariableClicked() {
     // Check if this address corresponds to an existing documented variable
     QTreeWidgetItem* existingItem = m_hierarchyWidget->findItemForAddress(alignedAddr, m_currentBaseAddress, m_snapshotMemory, rootArr);
     if (!existingItem && alignedAddr != m_currentViewerSelectedAddress) {
-        existingItem = m_hierarchyWidget->findItemForAddress(m_currentViewerSelectedAddress, m_currentBaseAddress, m_snapshotMemory, rootArr);
+        existingItem =
+            m_hierarchyWidget->findItemForAddress(m_currentViewerSelectedAddress, m_currentBaseAddress, m_snapshotMemory, rootArr);
     }
 
     if (existingItem && !m_hierarchyWidget->isPointerItem(existingItem) && !m_hierarchyWidget->isInlineArrayItem(existingItem)) {
@@ -2449,7 +2446,7 @@ void StructureWorkspaceDialog::onAddPointerClicked() {
 
         QString scopeDisplay = existingItem->parent() ? existingItem->parent()->text(0) : "Root";
         int32_t existingOff = existingItem->data(2, Qt::UserRole).isValid() ? existingItem->data(2, Qt::UserRole).toInt()
-                                                                             : existingItem->data(1, Qt::UserRole).toInt();
+                                                                            : existingItem->data(1, Qt::UserRole).toInt();
 
         AddPointerDialog dialog(currentName, scopeDisplay, existingOff, true, this);
         if (dialog.exec() != QDialog::Accepted)
@@ -2528,9 +2525,8 @@ void StructureWorkspaceDialog::onManageDescriptionsClicked() {
 
     QList<QTreeWidgetItem*> targetItems;
     for (auto* item : selected) {
-        QTreeWidgetItem* targetItem = m_hierarchyWidget->isTemplateInheritedItem(item)
-                                          ? m_hierarchyWidget->getTemplateSourceItem(item)
-                                          : item;
+        QTreeWidgetItem* targetItem =
+            m_hierarchyWidget->isTemplateInheritedItem(item) ? m_hierarchyWidget->getTemplateSourceItem(item) : item;
         if (!targetItem || targetItems.contains(targetItem))
             continue;
 
@@ -2551,9 +2547,8 @@ void StructureWorkspaceDialog::onManageDescriptionsClicked() {
 
     QTreeWidgetItem* refItem = targetItems.first();
     if (current) {
-        QTreeWidgetItem* curTarget = m_hierarchyWidget->isTemplateInheritedItem(current)
-                                         ? m_hierarchyWidget->getTemplateSourceItem(current)
-                                         : current;
+        QTreeWidgetItem* curTarget =
+            m_hierarchyWidget->isTemplateInheritedItem(current) ? m_hierarchyWidget->getTemplateSourceItem(current) : current;
         if (curTarget && targetItems.contains(curTarget)) {
             refItem = curTarget;
         }
@@ -2573,9 +2568,8 @@ void StructureWorkspaceDialog::onManageDescriptionsClicked() {
 
         onTreeDataChanged();
         if (targetItems.size() > 1) {
-            showStatusMessage(QString("Updated %1 value description(s) across %2 variable(s).")
-                                  .arg(updatedDescriptions.size())
-                                  .arg(targetItems.size()));
+            showStatusMessage(
+                QString("Updated %1 value description(s) across %2 variable(s).").arg(updatedDescriptions.size()).arg(targetItems.size()));
         } else {
             showStatusMessage(QString("Updated %1 value description(s) for '%2'").arg(updatedDescriptions.size()).arg(refItem->text(0)));
         }
@@ -2589,8 +2583,7 @@ void StructureWorkspaceDialog::onLocateInHierarchyClicked() {
     uint32_t rootArrSize = 0;
     bool rootArr = isRootArray(&rootArrSize);
 
-    bool found = m_hierarchyWidget->locateAndSelectAddress(m_currentViewerSelectedAddress, m_currentBaseAddress,
-                                                           m_snapshotMemory, rootArr);
+    bool found = m_hierarchyWidget->locateAndSelectAddress(m_currentViewerSelectedAddress, m_currentBaseAddress, m_snapshotMemory, rootArr);
     if (found) {
         auto* item = m_hierarchyWidget->currentItem();
         QString name = item ? item->text(0) : "Variable";
@@ -2764,8 +2757,8 @@ void StructureWorkspaceDialog::onUndoRequested() {
 
     QString curText = (target.address == m_currentBaseAddress) ? m_canonicalNoteText : QString();
     if (target.address != m_currentBaseAddress) {
-        auto it =
-            std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(), [&](const RaCodeNote& n) { return n.address == target.address; });
+        auto it = std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(),
+                               [&](const RaCodeNote& n) { return n.address == target.address; });
         if (it != m_gameData.notes.end())
             curText = it->noteText;
     }
@@ -2785,8 +2778,8 @@ void StructureWorkspaceDialog::onRedoRequested() {
 
     QString curText = (target.address == m_currentBaseAddress) ? m_canonicalNoteText : QString();
     if (target.address != m_currentBaseAddress) {
-        auto it =
-            std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(), [&](const RaCodeNote& n) { return n.address == target.address; });
+        auto it = std::find_if(m_gameData.notes.begin(), m_gameData.notes.end(),
+                               [&](const RaCodeNote& n) { return n.address == target.address; });
         if (it != m_gameData.notes.end())
             curText = it->noteText;
     }

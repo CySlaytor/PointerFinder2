@@ -293,8 +293,7 @@ QString CodeNoteHierarchyEngine::rebuildTextFromTree(const std::vector<std::shar
                                                         QRegularExpression::CaseInsensitiveOption);
 
     // Matches named key-value declarations strictly with '=' or ':' (e.g. "Key=Value"), avoiding false splits on hyphens
-    static const QRegularExpression attachedNamedKvRegex(R"(^([A-Za-z0-9_]+)\s*([=:])\s*(.*)$)",
-                                                         QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression attachedNamedKvRegex(R"(^([A-Za-z0-9_]+)\s*([=:])\s*(.*)$)", QRegularExpression::CaseInsensitiveOption);
 
     for (size_t i = 0; i < nodes.size(); ++i) {
         const auto& node = nodes[i];
